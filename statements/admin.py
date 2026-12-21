@@ -1,6 +1,10 @@
 from django.contrib import admin
 
+from .admin_auth import TwoFactorAdminAuthenticationForm
 from .models import APIUsageRecord, AuditEvent, GeminiUsageRecord
+
+admin.site.login_form = TwoFactorAdminAuthenticationForm
+admin.site.login_template = 'admin/two_factor_login.html'
 
 
 @admin.register(APIUsageRecord)

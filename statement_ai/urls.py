@@ -6,10 +6,12 @@ from django.conf.urls.static import static
 from statements.views import health_check
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
     path('health/', health_check, name='health_check'),
     path('api/', include('statements.urls')),
 ]
+
+if settings.ADMIN_ENABLED:
+    urlpatterns.append(path('admin/', admin.site.urls))
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

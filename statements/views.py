@@ -2,7 +2,6 @@ import logging
 import hashlib
 import math
 from datetime import timedelta
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import pyotp
 from cryptography.fernet import InvalidToken
@@ -10,20 +9,21 @@ from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.db import connection, transaction
-from django.db.models import Q
+from django.db import IntegrityError, connection, transaction
+from django.db.models import F, Q
 from django.http import FileResponse, Http404, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.encoding import force_bytes
-from django.utils.http import urlsafe_base64_encode
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET
 from rest_framework import generics, permissions, status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import Throttled, ValidationError
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
+from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from .models import (
@@ -34,10 +34,10 @@ from .models import (
     UserSecuritySettings,
 )
 from .audit import record_audit_event
-from .email_utils import send_case_email
 from .serializers import (
     AccountDeleteSerializer,
     BankStatementSerializer,
+    LogoutSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
     PasswordRevokingTokenRefreshSerializer,
@@ -50,8 +50,13 @@ from .serializers import (
     TransactionSerializer,
     UserRegistrationSerializer,
 )
-from .tasks import process_statement_task
-from .throttles import FailedLoginThrottle
+from .tasks import (
+    process_statement_task,
+    send_password_reset_email_task,
+    send_registration_confirmation_email_task,
+)
+from .throttles import FailedLoginThrottle, enforce_email_limit, two_factor_failures
+from .tokens import email_confirmation_token_generator
 from .two_factor import (
     consume_recovery_code,
     consume_totp_code,
@@ -60,12 +65,22 @@ from .two_factor import (
     generate_recovery_codes,
     get_security_settings,
     issue_token_pair,
+    requires_second_factor,
+    verify_second_factor,
 )
 from .usage import get_current_month_window
 
 logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+def _queue_email(task, argument):
+    """Queue a mail task without revealing problems (or accounts) to the client."""
+    try:
+        task.delay(argument)
+    except Exception:
+        logger.exception('Could not queue %s.', task.name)
 
 
 def _is_valid_pdf_file(file_obj):
@@ -131,33 +146,11 @@ class RegisterView(generics.CreateAPIView):
     serializer_class = UserRegistrationSerializer
 
     def perform_create(self, serializer):
+        enforce_email_limit(
+            self.request, 'registration_confirmation_email', serializer.validated_data['email']
+        )
         user = serializer.save()
-        self._send_confirmation_email(user)
-
-    @staticmethod
-    def _send_confirmation_email(user):
-        uid = urlsafe_base64_encode(force_bytes(user.pk))
-        token = default_token_generator.make_token(user)
-        parts = urlsplit(settings.REGISTRATION_CONFIRMATION_URL)
-        fragment = parse_qsl(parts.fragment, keep_blank_values=True)
-        fragment.extend((('uid', uid), ('token', token)))
-        confirmation_link = urlunsplit(parts._replace(fragment=urlencode(fragment)))
-        expiry_minutes = max(1, math.ceil(settings.PASSWORD_RESET_TIMEOUT / 60))
-
-        try:
-            delivered = send_case_email(
-                template_name='registration_confirmation',
-                context={
-                    'username': user.get_username(),
-                    'confirmation_link': confirmation_link,
-                    'expiry_minutes': expiry_minutes,
-                },
-                recipient=user.email,
-            )
-            if not delivered:
-                logger.error('Registration confirmation email was not delivered for user %s.', user.pk)
-        except Exception:
-            logger.exception('Registration confirmation email delivery failed for user %s.', user.pk)
+        _queue_email(send_registration_confirmation_email_task, [user.pk])
 
 
 class RegistrationConfirmationRequestView(generics.GenericAPIView):
@@ -167,21 +160,25 @@ class RegistrationConfirmationRequestView(generics.GenericAPIView):
     def post(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        users = User.objects.filter(
-            email__iexact=serializer.validated_data['email'],
-            is_active=False,
+        email = serializer.validated_data['email']
+        enforce_email_limit(request, 'registration_confirmation_email', email)
+        # Someone else may have registered the same address first. Serve the
+        # newest registrations instead of none, so they cannot block the owner.
+        user_ids = list(
+            User.objects.filter(
+                email__iexact=email,
+                is_active=False,
+                security_settings__email_confirmation_pending=True,
+            ).order_by('-pk').values_list('pk', flat=True)[:3]
         )
-        user = users.first() if users.count() == 1 else None
-
-        if user is not None:
-            RegisterView._send_confirmation_email(user)
+        _queue_email(send_registration_confirmation_email_task, user_ids)
 
         record_audit_event(
             'auth.registration_confirmation.requested',
             request=request,
-            target_type='user' if user is not None else '',
-            target_id=user.pk if user is not None else '',
-            details={'account_match': user is not None},
+            target_type='user' if user_ids else '',
+            target_id=user_ids[0] if user_ids else '',
+            details={'account_match': bool(user_ids)},
         )
 
         return Response(
@@ -208,16 +205,20 @@ class RegistrationConfirmView(generics.GenericAPIView):
         validated_data = serializer.validated_data
 
         with transaction.atomic():
-            user = User.objects.select_for_update().get(pk=validated_data['user'].pk)
-            if user.is_active or not default_token_generator.check_token(
-                user, validated_data['token']
-            ):
+            user = User.objects.select_for_update().filter(pk=validated_data['user'].pk).first()
+            confirmed = (
+                user is not None
+                and not user.is_active
+                and email_confirmation_token_generator.check_token(user, validated_data['token'])
+                and self._activate(user)
+            )
+            if not confirmed:
                 record_audit_event(
                     'auth.registration_confirmation.failed',
                     request=request,
                     actor=user,
                     target_type='user',
-                    target_id=user.pk,
+                    target_id=validated_data['user'].pk,
                     outcome='failure',
                 )
                 return Response(
@@ -225,8 +226,6 @@ class RegistrationConfirmView(generics.GenericAPIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            user.is_active = True
-            user.save(update_fields=['is_active'])
             record_audit_event(
                 'auth.registration.confirmed',
                 request=request,
@@ -239,6 +238,18 @@ class RegistrationConfirmView(generics.GenericAPIView):
             {'message': 'Your email address has been confirmed. You can now log in.'},
             status=status.HTTP_200_OK,
         )
+
+    @staticmethod
+    def _activate(user):
+        """False if another active account already owns the address."""
+        user.is_active = True
+        try:
+            with transaction.atomic():
+                user.save(update_fields=['is_active'])
+        except IntegrityError:
+            return False
+        UserSecuritySettings.objects.filter(user=user).update(email_confirmation_pending=False)
+        return True
 
 
 class LoginView(TokenObtainPairView):
@@ -350,6 +361,7 @@ class TwoFactorEnableView(generics.GenericAPIView):
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        get_security_settings(request.user)
         with transaction.atomic():
             security_settings = UserSecuritySettings.objects.select_for_update().get(
                 user=request.user
@@ -428,6 +440,14 @@ class TwoFactorDisableView(generics.GenericAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         if not request.user.check_password(serializer.validated_data['password']):
+            record_audit_event(
+                'auth.two_factor.disable_failed',
+                request=request,
+                actor=request.user,
+                target_type='user',
+                target_id=request.user.pk,
+                outcome='failure',
+            )
             return Response(
                 {'error': 'Password confirmation failed.'},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -502,6 +522,14 @@ class TwoFactorRecoveryCodesView(generics.GenericAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         if not request.user.check_password(serializer.validated_data['password']):
+            record_audit_event(
+                'auth.two_factor.recovery_codes_failed',
+                request=request,
+                actor=request.user,
+                target_type='user',
+                target_id=request.user.pk,
+                outcome='failure',
+            )
             return Response(
                 {'error': 'Password confirmation failed.'},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -527,6 +555,14 @@ class TwoFactorRecoveryCodesView(generics.GenericAPIView):
             if not consume_totp_code(
                 security_settings, secret, serializer.validated_data['code']
             ):
+                record_audit_event(
+                    'auth.two_factor.recovery_codes_failed',
+                    request=request,
+                    actor=request.user,
+                    target_type='user',
+                    target_id=request.user.pk,
+                    outcome='failure',
+                )
                 return Response(
                     {'error': 'The verification code is invalid.'},
                     status=status.HTTP_400_BAD_REQUEST,
@@ -593,6 +629,11 @@ class TwoFactorLoginView(generics.GenericAPIView):
                     status=status.HTTP_401_UNAUTHORIZED,
                 )
 
+            failures = two_factor_failures(challenge.user)
+            retry_after = failures.retry_after()
+            if retry_after is not None:
+                raise Throttled(wait=retry_after)
+
             if serializer.validated_data.get('code'):
                 try:
                     secret = decrypt_totp_secret(
@@ -612,6 +653,7 @@ class TwoFactorLoginView(generics.GenericAPIView):
                 )
 
             if not valid_code:
+                failures.record()
                 challenge.failed_attempts += 1
                 if challenge.failed_attempts >= settings.TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS:
                     challenge.consumed_at = now
@@ -652,6 +694,45 @@ class PasswordRevokingTokenRefreshView(TokenRefreshView):
     serializer_class = PasswordRevokingTokenRefreshSerializer
 
 
+class LogoutView(generics.GenericAPIView):
+    """End one session (`refresh`) or every session of the account (`all`)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    serializer_class = LogoutSerializer
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        if serializer.validated_data['all']:
+            get_security_settings(request.user)
+            UserSecuritySettings.objects.filter(user=request.user).update(
+                auth_version=F('auth_version') + 1
+            )
+        else:
+            try:
+                refresh = RefreshToken(serializer.validated_data['refresh'])
+            except TokenError:
+                refresh = None
+            claim = jwt_api_settings.USER_ID_CLAIM
+            if refresh is None or str(refresh.get(claim)) != str(request.user.pk):
+                return Response(
+                    {'error': 'The refresh token is invalid or expired.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            refresh.blacklist()
+
+        record_audit_event(
+            'auth.logout',
+            request=request,
+            actor=request.user,
+            target_type='user',
+            target_id=request.user.pk,
+            details={'all_sessions': serializer.validated_data['all']},
+        )
+        return Response({'message': 'You have been logged out.'}, status=status.HTTP_200_OK)
+
+
 class PasswordResetRequestView(generics.GenericAPIView):
 
     permission_classes = [permissions.AllowAny]
@@ -661,14 +742,14 @@ class PasswordResetRequestView(generics.GenericAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data['email']
+        enforce_email_limit(request, 'password_reset_email', email)
         users = User.objects.filter(
             email__iexact=email,
             is_active=True,
         )
         user = users.first() if users.count() == 1 else None
 
-        if user is not None:
-            self._send_reset_email(user)
+        _queue_email(send_password_reset_email_task, user.pk if user is not None else None)
 
         record_audit_event(
             'auth.password_reset.requested',
@@ -682,39 +763,6 @@ class PasswordResetRequestView(generics.GenericAPIView):
             {'message': 'If an active account uses that email, reset instructions have been sent.'},
             status=status.HTTP_200_OK,
         )
-
-    @staticmethod
-    def _send_reset_email(user):
-        uid = urlsafe_base64_encode(force_bytes(user.pk))
-        token = default_token_generator.make_token(user)
-        reset_url = settings.PASSWORD_RESET_URL
-
-        if reset_url:
-            parts = urlsplit(reset_url)
-            fragment = parse_qsl(parts.fragment, keep_blank_values=True)
-            fragment.extend((('uid', uid), ('token', token)))
-            reset_link = urlunsplit(parts._replace(fragment=urlencode(fragment)))
-        else:
-            reset_link = ''
-
-        expiry_minutes = max(1, math.ceil(settings.PASSWORD_RESET_TIMEOUT / 60))
-
-        try:
-            delivered = send_case_email(
-                template_name='password_reset',
-                context={
-                    'username': user.get_username(),
-                    'reset_link': reset_link,
-                    'uid': uid,
-                    'token': token,
-                    'expiry_minutes': expiry_minutes,
-                },
-                recipient=user.email,
-            )
-            if not delivered:
-                logger.error('Password reset email was not delivered for user %s.', user.pk)
-        except Exception:
-            logger.exception('Password reset email delivery failed for user %s.', user.pk)
 
 
 class PasswordResetConfirmView(generics.GenericAPIView):
@@ -736,14 +784,18 @@ class PasswordResetConfirmView(generics.GenericAPIView):
         validated_data = serializer.validated_data
 
         with transaction.atomic():
-            user = User.objects.select_for_update().get(pk=validated_data['user'].pk)
-            if not default_token_generator.check_token(user, validated_data['token']):
+            user = User.objects.select_for_update().filter(
+                pk=validated_data['user'].pk, is_active=True
+            ).first()
+            if user is None or not default_token_generator.check_token(
+                user, validated_data['token']
+            ):
                 record_audit_event(
                     'auth.password_reset.failed',
                     request=request,
                     actor=user,
                     target_type='user',
-                    target_id=user.pk,
+                    target_id=validated_data['user'].pk,
                     outcome='failure',
                 )
                 return Response(
@@ -1126,6 +1178,23 @@ class AccountDeleteView(generics.GenericAPIView):
             )
 
         user = request.user
+        if requires_second_factor(user) and not verify_second_factor(
+            user, serializer.validated_data.get('code')
+        ):
+            record_audit_event(
+                'account.delete.rejected',
+                request=request,
+                actor=user,
+                target_type='user',
+                target_id=user.pk,
+                outcome='failure',
+                details={'reason': 'second_factor'},
+            )
+            return Response(
+                {'error': 'A valid two-factor or recovery code is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         record_audit_event(
             'account.deleted',
             request=request,

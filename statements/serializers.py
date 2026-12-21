@@ -16,14 +16,16 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, Toke
 from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
 from rest_framework_simplejwt.utils import get_md5_hash_password
 
-from .models import BankStatement, Transaction
+from .models import BankStatement, Transaction, UserSecuritySettings
 from .audit import record_audit_event
 from .throttles import clear_failed_logins, record_failed_login
+from .tokens import email_confirmation_token_generator
 from .two_factor import create_login_challenge, get_security_settings
+
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
     email = serializers.EmailField(required=True, allow_blank=False)
-    password = serializers.CharField(write_only=True)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
 
     class Meta:
         model = User
@@ -50,6 +52,7 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
                 password=validated_data['password'],
                 is_active=False,
             )
+            UserSecuritySettings.objects.create(user=user, email_confirmation_pending=True)
             record_audit_event(
                 'auth.registration.created',
                 request=self.context.get('request'),
@@ -71,7 +74,11 @@ class RegistrationConfirmSerializer(serializers.Serializer):
 
         try:
             user_id = force_str(urlsafe_base64_decode(attrs['uid']))
-            user = User.objects.get(pk=user_id, is_active=False)
+            user = User.objects.get(
+                pk=user_id,
+                is_active=False,
+                security_settings__email_confirmation_pending=True,
+            )
         except (
             User.DoesNotExist,
             TypeError,
@@ -80,9 +87,9 @@ class RegistrationConfirmSerializer(serializers.Serializer):
             UnicodeDecodeError,
             binascii.Error,
         ):
-            raise invalid_link
+            raise invalid_link from None
 
-        if not default_token_generator.check_token(user, attrs['token']):
+        if not email_confirmation_token_generator.check_token(user, attrs['token']):
             raise invalid_link
 
         attrs['user'] = user
@@ -90,6 +97,11 @@ class RegistrationConfirmSerializer(serializers.Serializer):
 
 
 class RateLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Spaces are valid password characters; the reset form keeps them too.
+        self.fields['password'].trim_whitespace = False
+
     @classmethod
     def get_token(cls, user):
         token = super().get_token(user)
@@ -128,7 +140,7 @@ class RateLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
                 'Your password does not meet the current security requirements. '
                 'Request a password reset to continue.',
                 code='password_reset_required',
-            )
+            ) from None
 
         clear_failed_logins(request, username)
         security_settings = get_security_settings(self.user)
@@ -239,7 +251,7 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
             UnicodeDecodeError,
             binascii.Error,
         ):
-            raise invalid_link
+            raise invalid_link from None
 
         if not default_token_generator.check_token(user, attrs['token']):
             raise invalid_link
@@ -247,13 +259,27 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
         try:
             validate_password(attrs['new_password'], user=user)
         except DjangoValidationError as error:
-            raise serializers.ValidationError({'new_password': error.messages})
+            raise serializers.ValidationError({'new_password': error.messages}) from error
 
         attrs['user'] = user
         return attrs
 
+
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField(write_only=True, required=False)
+    all = serializers.BooleanField(write_only=True, default=False)
+
+    def validate(self, attrs):
+        if bool(attrs.get('refresh')) == attrs['all']:
+            raise serializers.ValidationError('Provide exactly one of refresh or all.')
+        return attrs
+
+
 class AccountDeleteSerializer(serializers.Serializer):
-    password = serializers.CharField(write_only=True)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    # TOTP or recovery code. Required when two-factor authentication is enabled.
+    code = serializers.CharField(write_only=True, required=False, max_length=32)
+
 
 class TransactionSerializer(serializers.ModelSerializer):
     class Meta:

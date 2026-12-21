@@ -5,8 +5,9 @@ import time
 from datetime import timedelta
 
 import pyotp
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -39,7 +40,8 @@ def decrypt_totp_secret(encrypted_secret):
 
 
 def consume_totp_code(security_settings, secret, code):
-    if not isinstance(code, str) or not code.isdigit() or len(code) != 6:
+    # isdigit() alone accepts non-ASCII digits, which compare_digest() rejects.
+    if not isinstance(code, str) or not code.isascii() or not code.isdigit() or len(code) != 6:
         return False
 
     totp = pyotp.TOTP(secret)
@@ -90,6 +92,28 @@ def consume_recovery_code(user, code):
     recovery_code.used_at = timezone.now()
     recovery_code.save(update_fields=['used_at'])
     return True
+
+
+def requires_second_factor(user):
+    if not settings.TWO_FACTOR_ENABLED:
+        return False
+    security_settings = get_security_settings(user, create=False)
+    return security_settings is not None and security_settings.two_factor_enabled
+
+
+def verify_second_factor(user, code):
+    """Consume a TOTP or recovery code. True only for a valid, unused code."""
+    if not code:
+        return False
+    with transaction.atomic():
+        security_settings = UserSecuritySettings.objects.select_for_update().get(user=user)
+        if len(code) != 6:
+            return consume_recovery_code(user, code)
+        try:
+            secret = decrypt_totp_secret(security_settings.encrypted_totp_secret)
+        except InvalidToken:
+            return False
+        return consume_totp_code(security_settings, secret, code)
 
 
 def create_login_challenge(user, auth_version):

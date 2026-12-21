@@ -22,6 +22,8 @@ CELERY_TASK_IGNORE_RESULT = True
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+# Keep requests that queue a task from hanging when Redis is unreachable.
+CELERY_BROKER_TRANSPORT_OPTIONS = {'socket_connect_timeout': 2, 'socket_timeout': 5}
 
 # GDPR: max. number of days a bank statement (incl. PDF + transactions) is
 # retained before it becomes eligible for deletion by the
@@ -35,6 +37,11 @@ AUDIT_LOG_RETENTION_DAYS = int(os.environ.get('AUDIT_LOG_RETENTION_DAYS', '365')
 GEMINI_MONTHLY_LIMIT_PER_USER = int(
     os.environ.get('GEMINI_MONTHLY_LIMIT_PER_USER', '0')
 )
+# The admin has full access to every account. Outside of development it is only
+# reachable when it is switched on deliberately.
+ADMIN_ENABLED = os.environ.get('ADMIN_ENABLED', '1' if DEBUG else '0').strip().lower() in {
+    '1', 'true', 'yes', 'on'
+}
 TWO_FACTOR_ENABLED = os.environ.get('TWO_FACTOR_ENABLED', '1').strip().lower() in {
     '1', 'true', 'yes', 'on'
 }
@@ -88,6 +95,7 @@ INSTALLED_APPS = [
     # Third party apps
     'rest_framework',
     'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
     'corsheaders',
     # Local apps
     'statements',
@@ -251,6 +259,9 @@ API_RATE_LIMITS = {
     'two_factor_management': {'limit': 10, 'window_seconds': 60 * 60},
     'two_factor_login': {'limit': 10, 'window_seconds': 60 * 60},
     'login': {'limit': 10, 'window_seconds': 60},
+    'admin_login': {'limit': 10, 'window_seconds': 15 * 60},
+    'account_delete': {'limit': 5, 'window_seconds': 60 * 60},
+    'data_export': {'limit': 5, 'window_seconds': 60 * 60},
     'password_reset': {'limit': 5, 'window_seconds': 60 * 60},
     'password_reset_email': {'limit': 3, 'window_seconds': 60 * 60},
     'password_reset_confirm': {'limit': 10, 'window_seconds': 60 * 60},
@@ -318,8 +329,11 @@ if not DEBUG:
         )
 
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60),
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
+    # Every refresh returns a new refresh token and invalidates the old one.
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
     'AUTH_HEADER_TYPES': ('Bearer',),
     'CHECK_REVOKE_TOKEN': True,
 }

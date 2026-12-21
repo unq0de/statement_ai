@@ -1,6 +1,7 @@
 from django.urls import path
 from .views import (
     LoginView,
+    LogoutView,
     TwoFactorDisableView,
     TwoFactorEnableView,
     TwoFactorLoginView,
@@ -32,6 +33,7 @@ urlpatterns = [
     path('auth/register/confirm/', RegistrationConfirmView.as_view(), name='auth_register_confirm'),
     path('auth/register/resend-confirmation/', RegistrationConfirmationRequestView.as_view(), name='auth_register_resend_confirmation'),
     path('auth/login/', LoginView.as_view(), name='token_obtain_pair'),
+    path('auth/logout/', LogoutView.as_view(), name='auth_logout'),
     path('auth/login/2fa/', TwoFactorLoginView.as_view(), name='token_obtain_pair_2fa'),
     path('auth/2fa/', TwoFactorStatusView.as_view(), name='two_factor_status'),
     path('auth/2fa/setup/', TwoFactorSetupView.as_view(), name='two_factor_setup'),

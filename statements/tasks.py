@@ -1,12 +1,41 @@
 import logging
 
 from celery import shared_task
+from django.contrib.auth import get_user_model
 
 from .audit import record_audit_event
+from .email_utils import send_password_reset, send_registration_confirmation
 from .models import BankStatement
 from .services import process_pdf_statement_with_gemini
 
 logger = logging.getLogger(__name__)
+
+# Mail tasks receive user IDs only. The links are created in the worker, so no
+# usable token ever sits in the message broker.
+EMAIL_TASK_OPTIONS = {
+    'autoretry_for': (OSError,),  # Includes smtplib.SMTPException.
+    'retry_backoff': 5,
+    'retry_kwargs': {'max_retries': 3},
+}
+
+
+@shared_task(**EMAIL_TASK_OPTIONS)
+def send_registration_confirmation_email_task(user_ids):
+    users = get_user_model().objects
+    for user in users.filter(
+        pk__in=user_ids, is_active=False, security_settings__email_confirmation_pending=True
+    ):
+        # Do not bother the owner of an existing account with links that
+        # cannot be used.
+        if not users.filter(email__iexact=user.email, is_active=True).exists():
+            send_registration_confirmation(user)
+
+
+@shared_task(**EMAIL_TASK_OPTIONS)
+def send_password_reset_email_task(user_id):
+    user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+    if user is not None:
+        send_password_reset(user)
 
 
 @shared_task(

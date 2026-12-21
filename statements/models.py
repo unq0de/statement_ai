@@ -148,6 +148,10 @@ class UserSecuritySettings(models.Model):
         on_delete=models.CASCADE,
         related_name='security_settings',
     )
+    # True only between registration and email confirmation. An inactive user
+    # without this flag was disabled by an administrator and must not be able
+    # to reactivate the account through the confirmation flow.
+    email_confirmation_pending = models.BooleanField(default=False)
     two_factor_enabled = models.BooleanField(default=False)
     encrypted_totp_secret = models.TextField(blank=True, default='')
     encrypted_pending_totp_secret = models.TextField(blank=True, default='')
