@@ -4,121 +4,102 @@ title: Getting Started
 permalink: /getting-started/
 ---
 
-# Getting started
+This guide takes you from an empty folder to your first processed bank statement on your own computer. You need:
 
-This guide takes you from a fresh clone to your first processed bank statement. It uses Docker Compose, which is the supported way to run the project.
+- Docker with Docker Compose
+- Git, `curl` and Python 3 in a terminal (Linux, macOS or WSL)
+- a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
 
-The steps are:
+You do not need a real bank statement; step 4 creates a test PDF.
 
-1. Clone the repository and create an environment file.
-2. Start the stack with Docker Compose.
-3. Check that the API is up.
-4. Register a user and confirm the email address.
-5. Log in, upload a PDF and read the result.
-
-## Prerequisites
-
-- Docker and Docker Compose
-- A Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
-- A terminal with Git and `curl`
-- A PDF bank statement. If you would rather not use a real one, see [Test PDFs](#test-pdfs) below.
-
-## Step 1: Clone the repository and configure it
+## Step 1: Get the code and configure it
 
 ```bash
 git clone https://github.com/unq0de/statement_ai.git
 cd statement_ai
 cp .env.example .env
+chmod 600 .env
 ```
 
-Open `.env` and set:
+Open `.env` and set these four values:
 
-- `SECRET_KEY`: a long random string, for example from `python3 -c "import secrets; print(secrets.token_urlsafe(50))"`
-- `DEBUG`: `1`, for local work only. Emails are then printed to the log instead of being sent.
-- `GEMINI_API_KEY`: your Gemini key
-- `POSTGRES_PASSWORD`: any password for the local database
+| Variable | Value |
+| --- | --- |
+| `SECRET_KEY` | output of `python3 -c "import secrets; print(secrets.token_urlsafe(50))"` |
+| `DEBUG` | `1`, for local use only |
+| `GEMINI_API_KEY` | your key |
+| `POSTGRES_PASSWORD` | any password you choose |
 
-The other variables are described on the [Configuration]({{ '/configuration/' | relative_url }}) page.
+With `DEBUG=1`, emails are written to a log instead of being sent, so you need no mail server.
 
-## Step 2: Start the stack
+## Step 2: Start it
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
-This starts:
-
-- `web`: the Django API on port `8001`
-- `worker`: the Celery worker that processes statements
-- `redis`: the Celery broker and the cache used for rate limits
-- `db`: a local PostgreSQL database
-- `beat`: starts the scheduled jobs, such as the nightly cleanup
-- `migrate`: a one-off service that applies database migrations first
-
-If a migration fails, `web`, `worker` and `beat` do not start. Use `sudo` in front of `docker` if your setup needs it.
-
-## Step 3: Check that the API is up
+The first start takes a few minutes. Then check it:
 
 ```bash
-docker compose ps
-curl -i http://localhost:8001/api/statements/
+curl http://localhost:8001/health/
 ```
 
-`migrate` should show as exited with code 0 and the other services as running. The `curl` call should return `401 Unauthorized`. That confirms the API is running and enforcing authentication. There is no API root page, so opening `/api/` in a browser gives a 404. `/health/` answers `{"status": "ok"}`.
-
-## Step 4: Optional admin account
-
-```bash
-docker compose exec web python manage.py createsuperuser
+```json
+{"status": "ok"}
 ```
 
-The admin is at `http://localhost:8001/admin/`. It shows API usage, Gemini usage and the audit log.
+If you get something else, see [Troubleshooting](../troubleshooting/index.md#docker-compose-fails-to-start).
 
-## Step 5: Register and confirm your email
+## Step 3: Create a user and log in
+
+Register:
 
 ```bash
 curl -X POST http://localhost:8001/api/auth/register/ \
   -H "Content-Type: application/json" \
-  -d '{"username":"alice","email":"alice@example.com","password":"StrongPass123!"}'
+  -d '{"username":"alice","email":"alice@example.com","password":"Correct-Horse-77"}'
 ```
 
-The account is created inactive and cannot log in yet. Passwords must be at least 12 characters, must not be too common or too similar to the username or email, must not be all digits, and must contain at least one punctuation mark or symbol.
-
-Because `DEBUG=1`, the confirmation email appears in the worker log:
+A new account must confirm its email address first. Locally, the email is in the worker log. This prints the two values from its link:
 
 ```bash
-docker compose logs worker | tail -n 40
+docker compose logs worker | grep -o "uid=[^ ]*" | tail -n 1
 ```
 
-The link looks like `http://localhost:3000/confirm-email/#uid=MQ&token=...`. Nothing needs to listen on port 3000. Copy the `uid` and `token` values from the part after `#` and send them to the confirm endpoint:
+```text
+uid=MQ&token=d2kq8f-0c5a...
+```
+
+Send both values back:
 
 ```bash
 curl -X POST http://localhost:8001/api/auth/register/confirm/ \
   -H "Content-Type: application/json" \
-  -d '{"uid":"MQ","token":"<token_from_the_link>"}'
+  -d '{"uid":"MQ","token":"d2kq8f-0c5a..."}'
 ```
 
-The link is valid for one hour by default.
-
-## Step 6: Log in
+Log in and keep the access token in a variable:
 
 ```bash
-curl -X POST http://localhost:8001/api/auth/login/ \
+TOKEN=$(curl -s -X POST http://localhost:8001/api/auth/login/ \
   -H "Content-Type: application/json" \
-  -d '{"username":"alice","password":"StrongPass123!"}'
+  -d '{"username":"alice","password":"Correct-Horse-77"}' \
+  | python3 -c "import json, sys; print(json.load(sys.stdin)['access'])")
 ```
 
-The response contains an `access` token, valid for 15 minutes, and a `refresh` token, valid for one day and for a single use. Send the access token on every later request as `Authorization: Bearer <access_token>`.
+The token is valid for 15 minutes. If a later command answers `401`, run this one again.
 
-## Step 7: Upload a statement
+## Step 4: Upload a statement
+
+Create test PDFs with invented data, then upload one:
 
 ```bash
-curl -X POST http://localhost:8001/api/statements/upload/ \
-  -H "Authorization: Bearer <access_token>" \
-  -F "file=@/path/to/statement.pdf"
-```
+python3 tools/generate_test_statement_pdfs.py
 
-The API checks that the file is a PDF no larger than 10 MB, stores it, and answers immediately:
+curl -X POST http://localhost:8001/api/statements/upload/ \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@testdata/statement_valid_1.pdf"
+```
 
 ```json
 {
@@ -129,37 +110,63 @@ The API checks that the file is a PDF no larger than 10 MB, stores it, and answe
 }
 ```
 
-At this point nothing has been extracted yet. The worker picks the job up in the background.
+The worker now sends the PDF to Gemini in the background.
 
-## Step 8: Wait for processing and read the result
+## Step 5: Read the result
 
-Poll the status URL until `processing_status` is `completed` or `failed`:
+Ask for the status until `processing_status` is `completed`. Use the `statement_id` from your upload:
 
 ```bash
 curl http://localhost:8001/api/statements/1/status/ \
-  -H "Authorization: Bearer <access_token>"
+  -H "Authorization: Bearer $TOKEN"
 ```
 
-The duration depends on the document and on Gemini. Once the status is `completed`, read the transactions:
+Then read the transactions:
 
 ```bash
 curl http://localhost:8001/api/transactions/ \
-  -H "Authorization: Bearer <access_token>"
+  -H "Authorization: Bearer $TOKEN"
 ```
 
-The statement itself, with its transactions and the AI evaluation, is at `/api/statements/1/`. If the status becomes `failed`, check `docker compose logs worker`; the [Troubleshooting]({{ '/troubleshooting/' | relative_url }}) page lists the usual causes.
+```json
+{
+  "count": 5,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 5,
+      "date": "2026-10-17",
+      "payee_payer": "Transfer",
+      "description": "Incoming transfer",
+      "amount": "200.00",
+      "transaction_type": "TRANSFER_IN",
+      "category": "Transfers & P2P"
+    }
+  ]
+}
+```
 
-## Test PDFs
+The example shows one of the five entries. The texts and categories come from the AI, so yours can differ. If the status is `failed`, the reason is in `docker compose logs worker`; see [Troubleshooting](../troubleshooting/index.md#a-statement-ends-up-failed).
 
-`tools/generate_test_statement_pdfs.py` writes synthetic statement PDFs into a git-ignored `testdata/` directory, so you can try the upload without real financial data:
+## Optional: open the admin
 
 ```bash
-python tools/generate_test_statement_pdfs.py
+docker compose exec web python manage.py createsuperuser
 ```
+
+Then log in at `http://localhost:8001/admin/` to see usage records and the audit log.
+
+## Stop it
+
+```bash
+docker compose down
+```
+
+Your data is kept for the next start. `docker compose down -v` also deletes the database and all uploaded files.
 
 ## Next steps
 
-- [Workflows]({{ '/architecture/#core-workflows' | relative_url }}) explain what happens at each stage.
-- [Installation]({{ '/installation/' | relative_url }}) covers the services and the Supabase option.
-- [Configuration]({{ '/configuration/' | relative_url }}) lists every setting.
-- The [API reference]({{ '/api-reference/' | relative_url }}) documents every endpoint.
+- [Features](../features/index.md): everything the API can do
+- [API reference](../api-reference/index.md): every endpoint
+- [Deployment](../deployment/index.md): what to do before real users come

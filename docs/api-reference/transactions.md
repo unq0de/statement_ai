@@ -4,9 +4,7 @@ title: Transaction Endpoints
 permalink: /api-reference/transactions/
 ---
 
-# Transaction endpoints
-
-The transaction routes expose the entries Gemini extracted from the user's statements. Both routes require authentication and are read-only: transactions cannot be created, edited or deleted through the API. They disappear when their statement is deleted.
+The transactions that Gemini extracted from the user's statements. Both endpoints require a login and are read-only. Transactions disappear when their statement is deleted.
 
 ## List transactions
 
@@ -84,6 +82,6 @@ Both lists are enforced when the AI answer is stored: an unknown category become
 
 ## Related pages
 
-- [API overview]({{ '/api-reference/' | relative_url }})
-- [Statement endpoints]({{ '/api-reference/statements/' | relative_url }})
-- [Account and privacy endpoints]({{ '/api-reference/account/' | relative_url }})
+- [API overview](index.md)
+- [Statement endpoints](statements.md)
+- [Account and privacy endpoints](account.md)

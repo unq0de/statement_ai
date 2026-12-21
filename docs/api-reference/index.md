@@ -4,27 +4,25 @@ title: API Reference
 permalink: /api-reference/
 ---
 
-# API Reference
+This page covers what applies to every request. The endpoints themselves are described on four pages:
 
-This reference describes the REST API as implemented in this repository. The repository has no OpenAPI or Swagger specification, so these pages are the reference. The detailed endpoint descriptions are split across four pages:
+- [Authentication](authentication.md): registration, login, 2FA, logout, password reset
+- [Statements](statements.md): upload, status, list, download, delete, AI evaluations
+- [Transactions](transactions.md): list, search and read
+- [Account and privacy](account.md): data export and account deletion
 
-- [Authentication endpoints]({{ '/api-reference/authentication/' | relative_url }}): registration, login, 2FA, token refresh, password reset
-- [Statement endpoints]({{ '/api-reference/statements/' | relative_url }}): upload, status, list, download, delete, analytics
-- [Transaction endpoints]({{ '/api-reference/transactions/' | relative_url }}): list, filter and read transactions
-- [Account and privacy endpoints]({{ '/api-reference/account/' | relative_url }}): data export and account deletion
-
-This page covers what applies everywhere: base URL, authentication, conventions, error formats, status codes and the endpoint overview.
+There is no OpenAPI specification; these pages are the reference.
 
 ## Base URL and format
 
 - Base URL with Docker Compose: `http://localhost:8001/api/`
 - Format: JSON, except the upload endpoint, which uses `multipart/form-data`
 - Authentication: JWT bearer token
-- Versioning: none. All routes are unversioned.
+- Paths end with a slash, and there is no version in the path
 
 ## Authentication
 
-The API uses `djangorestframework-simplejwt`. A successful login returns an `access` and a `refresh` token. Send the access token on every protected request:
+A login returns an `access` and a `refresh` token. Send the access token with every protected request:
 
 ```http
 Authorization: Bearer <access_token>
@@ -37,11 +35,15 @@ Authorization: Bearer <access_token>
 
 When the access token expires, call `POST /api/auth/refresh/`. It returns a new access token **and a new refresh token**; the old refresh token stops working, so store both. Tokens stop working earlier if the user logs out everywhere, changes or resets the password, or enables or disables two-factor authentication. A request without a valid token to a protected endpoint returns `401 Unauthorized`.
 
+Send no `Authorization` header to the public endpoints. Most of them also answer `401` if the header contains an expired or revoked token.
+
 ## Conventions
 
 **Ownership.** Statements and transactions are always filtered to the authenticated user. Requesting another user's resource returns `404`, exactly like a missing one.
 
 **Pagination.** `GET /api/statements/` and `GET /api/transactions/` return pages: `{"count": 120, "next": "<url>", "previous": null, "results": [...]}`. A page has 50 entries. Use `page` to move and `page_size` (at most 200) to change the size.
+
+**Dates.** Timestamps are ISO 8601 in UTC, booking dates are `YYYY-MM-DD`.
 
 **Amounts.** `amount` is a decimal serialized as a string with two decimal places, for example `"-65.40"`.
 
@@ -53,13 +55,13 @@ Errors have several shapes, depending on where they originate:
 
 | Source | Shape | Example |
 | --- | --- | --- |
-| Statement AI views and rate limiting | `{"error": "message"}` | `{"error": "Rate limit exceeded."}` |
-| DRF authentication and permission checks | `{"detail": "message"}` | `{"detail": "Authentication credentials were not provided."}` |
-| SimpleJWT token errors | `{"detail": "...", "code": "token_not_valid", "messages": [...]}` | |
-| Serializer validation | field name mapped to a list of messages | `{"password": ["This password is too common."]}` |
-| Unexpected exceptions | `{"error": "An unexpected server error occurred."}` with status `500` | |
+| Statement AI and rate limits | `{"error": "message"}` | `{"error": "Rate limit exceeded."}` |
+| Missing login, or resource not found | `{"detail": "message"}` | `{"detail": "Authentication credentials were not provided."}` |
+| Invalid or expired token | `{"detail": "...", "code": "token_not_valid"}`, sometimes with `messages` | `{"detail": "Token is invalid or expired.", "code": "token_not_valid"}` |
+| Invalid input | field name mapped to a list of messages | `{"password": ["This password is too common."]}` |
+| Unexpected server error | `{"error": "message"}` with status `500` | `{"error": "An unexpected server error occurred."}` |
 
-A project-wide exception handler (`statements/exceptions.py`) converts DRF throttling errors to the `{"error": ...}` shape. Any unhandled exception is logged with its traceback and returned as the generic `500` message, without internal details.
+Server errors never contain internal details; those are only in the log.
 
 ## Status codes
 
@@ -80,7 +82,7 @@ A project-wide exception handler (`statements/exceptions.py`) converts DRF throt
 
 ## Rate limits
 
-Requests over a limit receive `429 Too Many Requests`, an `error` field and a `Retry-After` header in seconds. Quotas use fixed windows. The full table, including per-endpoint limits and the failed-login cooldown, is on the [Configuration]({{ '/configuration/#rate-limits' | relative_url }}) page.
+Requests over a limit receive `429 Too Many Requests`, an `error` field and a `Retry-After` header in seconds. Quotas use fixed windows. The full table, including per-endpoint limits and the failed-login cooldown, is on the [Configuration](../configuration/index.md#rate-limits) page.
 
 ## Endpoint overview
 
@@ -116,6 +118,6 @@ Requests over a limit receive `429 Too Many Requests`, an `error` field and a `R
 
 ## Related pages
 
-- [Getting started]({{ '/getting-started/' | relative_url }})
-- [Architecture]({{ '/architecture/' | relative_url }})
-- [Security]({{ '/security/' | relative_url }})
+- [Getting started](../getting-started/index.md)
+- [Features](../features/index.md)
+- [Configuration](../configuration/index.md)

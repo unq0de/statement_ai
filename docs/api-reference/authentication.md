@@ -4,9 +4,7 @@ title: Authentication Endpoints
 permalink: /api-reference/authentication/
 ---
 
-# Authentication endpoints
-
-These endpoints cover registration, login, two-factor authentication, token refresh and password reset. Shared conventions, error formats and status codes are on the [API overview]({{ '/api-reference/' | relative_url }}).
+Registration, login, two-factor authentication, logout and password reset. Conventions, error formats and status codes are on the [API overview](index.md).
 
 ## Register
 
@@ -15,7 +13,7 @@ POST /api/auth/register/
 Content-Type: application/json
 ```
 
-No authentication required. Creates an inactive account and emails a confirmation link.
+Creates an inactive account and emails a confirmation link. No login required.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
@@ -46,9 +44,9 @@ If the address already belongs to an active account, the response is the same bu
 { "password": ["This password is too common."] }
 ```
 
-The password policy is configurable; by default it requires 12 characters, rejects common, all-numeric and username-like passwords, and requires one punctuation mark or symbol. See [Configuration]({{ '/configuration/' | relative_url }}).
+The password policy is configurable; by default it requires 12 characters, rejects common, all-numeric and username-like passwords, and requires one punctuation mark or symbol. See [Configuration](../configuration/index.md).
 
-The email contains a link to `REGISTRATION_CONFIRMATION_URL` with `uid` and `token` in the URL fragment, for example `https://app.example.com/confirm-email/#uid=MQ&token=...`. If sending fails, the failure is logged and the response is still `201`; the user can ask for a new email with the resend endpoint.
+The email contains a link to `REGISTRATION_CONFIRMATION_URL`, a page of your own application, with `uid` and `token` in the URL fragment: `https://app.example.com/confirm-email/#uid=MQ&token=...`. The response is `201` even if the email could not be sent; the user can request a new one.
 
 ## Confirm registration
 
@@ -72,7 +70,7 @@ Content-Type: application/json
 { "message": "Your email address has been confirmed. You can now log in." }
 ```
 
-`400` for an invalid, expired or already used link, and when another active account already uses the address. The body is either `{"token": ["This email confirmation link is invalid or expired."]}` or `{"error": "This email confirmation link is invalid or expired."}`. Links are valid for `PASSWORD_RESET_TIMEOUT` seconds (one hour by default).
+`400` for an invalid, expired or already used link, and when another active account already uses the address. The body is either `{"token": ["This email confirmation link is invalid or expired."]}` or `{"error": "This email confirmation link is invalid or expired."}`. A link is valid for one hour by default (`PASSWORD_RESET_TIMEOUT`).
 
 ## Resend the confirmation email
 
@@ -280,6 +278,6 @@ Same body as disable. Replaces all recovery codes, so older ones stop working, a
 
 ## Related pages
 
-- [API overview]({{ '/api-reference/' | relative_url }})
-- [Statement endpoints]({{ '/api-reference/statements/' | relative_url }})
-- [Account and privacy endpoints]({{ '/api-reference/account/' | relative_url }})
+- [API overview](index.md)
+- [Statement endpoints](statements.md)
+- [Account and privacy endpoints](account.md)

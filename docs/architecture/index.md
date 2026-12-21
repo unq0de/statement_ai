@@ -4,16 +4,14 @@ title: Architecture
 permalink: /architecture/
 ---
 
-# Architecture
-
-Statement AI is a single Django application with a Celery worker beside it. This page explains the components, how a request travels through the code, the data model, and the main workflows end to end.
+Statement AI is one Django application with a Celery worker beside it. This page explains the components, the path of a request, the data model and the two main workflows.
 
 ## Components
 
 | Component | Role |
 | --- | --- |
 | `web` | Django and Django REST Framework. Serves `/api/` and `/admin/`, validates input, authenticates JWTs, stores files and rows, and queues processing jobs. |
-| `worker` | A Celery worker. It calls Gemini, stores the results, sends emails and runs the scheduled jobs. Two worker processes by default. |
+| `worker` | A Celery worker. It calls Gemini, stores the results, sends emails and runs the scheduled jobs. It has two processes, so two statements are processed at the same time. |
 | `redis` | Message broker for Celery (database `0`) and Django cache (database `1`). The cache holds rate-limit and failed-login counters. |
 | `db` or Supabase | PostgreSQL. Stores users, statements, transactions, usage records, audit events and 2FA data. |
 | `beat` | The same image as `web`. Celery beat starts the scheduled jobs: the cleanup every day at 03:00 UTC and the search for stuck statements every ten minutes. The worker runs them. |
@@ -21,28 +19,26 @@ Statement AI is a single Django application with a Celery worker beside it. This
 | Google Gemini | Receives the PDF and returns structured JSON. |
 
 ```text
-                          +----------------------------------------------+
-                          |               Docker Compose                 |
-                          |                                              |
- API client --HTTP/JSON-->|  web (Django + DRF) ---- rows ----> PostgreSQL
-                          |    |   |                               ^  ^
-                          |    |   +---- PDF files ---> media      |  |
-                          |    |                         ^         |  |
-                          |    +--- enqueue --> Redis    |         |  |
-                          |         (also rate limits)   |         |  |
-                          |              |               |         |  |
-                          |              v               |         |  |
-                          |         worker (Celery) -----+---------+  |
-                          |              |   ^                        |
-                          |              |   | JSON                   |
-                          |              v   |                        |
-                          |         Google Gemini API                 |
-                          |                                           |
-                          |  beat --(scheduled jobs)--> Redis        |
-                          +----------------------------------------------+
+ API client
+     |  HTTP + JSON
+     v
+ +--------+   rows     +--------------+
+ |  web   |----------->|  PostgreSQL  |<-----------+
+ +--------+            +--------------+            |
+     |  |     PDFs     +--------------+   PDFs     |  results
+     |  +------------->| media volume |--------+   |
+     |                 +--------------+        v   |
+     |  jobs           +--------------+     +--------+  PDF    +--------+
+     +---------------->|    Redis     |---->| worker |-------->| Google |
+                       +--------------+     |        |<--------| Gemini |
+                              ^             +--------+  JSON   +--------+
+                              |  scheduled jobs
+                          +--------+
+                          |  beat  |
+                          +--------+
 ```
 
-The Django project is `statement_ai/`. All application code is in one app, `statements/`. There is no separate service layer beyond `services.py` (the Gemini call) and `tasks.py` (the Celery task).
+The Django project is `statement_ai/`, and all application code is in one app, `statements/`. The [code tour](../development/index.md#code-tour) explains the files.
 
 ## Request pipeline
 
@@ -52,7 +48,7 @@ Requests pass three custom middlewares before they reach a view:
 2. `APIUsageTrackingMiddleware` stores one `APIUsageRecord` per request under `/api/` unless tracking is disabled or the request was rate-limited.
 3. `APIRateLimitMiddleware` applies the global limit and the per-endpoint limit, and answers `429` before any view code runs. It also covers the admin login.
 
-Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT that also compares the token's `auth_version` with the user's current value. Every view requires authentication by default, and the public endpoints opt out explicitly. A project-wide exception handler in `statements/exceptions.py` shapes error responses; see the [API reference]({{ '/api-reference/#errors' | relative_url }}).
+Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT that also compares the token's `auth_version` with the user's current value. Every view requires authentication by default, and the public endpoints opt out explicitly. A project-wide exception handler in `statements/exceptions.py` shapes error responses; see the [API reference](../api-reference/index.md#errors).
 
 ## Data model
 
@@ -85,7 +81,7 @@ Two details about `Transaction`: `transaction_type` has Django `choices`, but th
 | Cross-origin requests | `django-cors-headers` |
 | Runtime | Python 3.13, Docker, Docker Compose |
 
-## Core workflows
+## Main workflows
 
 ### Sign up and log in
 
@@ -106,9 +102,7 @@ Client                         API                          Email
   |<-- access + refresh --------|                             |
 ```
 
-Send the access token on every request. When it expires, call `/auth/refresh/`. When the refresh token expires after a day, log in again.
-
-To add 2FA to an existing account: call `/auth/2fa/setup/` with the password, add the secret to an authenticator app, call `/auth/2fa/enable/` with the first code, and store the recovery codes. Log in again afterwards.
+The request and response of every step are in the [authentication reference](../api-reference/authentication.md).
 
 ### Statement processing
 
@@ -137,17 +131,9 @@ Step by step:
 
 Jobs are acknowledged late and rejected on worker loss, so a job whose worker dies is redelivered.
 
-### Reading the data
-
-Once a statement is `completed`, use `GET /api/transactions/` with filters, `GET /api/statements/<id>/` for one statement with its transactions, or `GET /api/statements/analytics/` for the AI summaries.
-
-### Managing your data
-
-`GET /api/auth/export/` returns a JSON copy of the account's data. `GET /api/statements/<id>/file/` returns the original PDF. `DELETE /api/statements/<id>/` and `/api/statements/delete-all/` remove statements, and `DELETE /api/auth/account/` removes everything. Independently of what users do, the cleanup job removes statements after `DATA_RETENTION_DAYS`.
-
 ## Related pages
 
-- [Features]({{ '/features/' | relative_url }})
-- [API reference]({{ '/api-reference/' | relative_url }})
-- [Security]({{ '/security/' | relative_url }})
-- [Deployment]({{ '/deployment/' | relative_url }})
+- [Features](../features/index.md)
+- [Development](../development/index.md)
+- [Deployment](../deployment/index.md)
+- [Security and privacy](../security/index.md)

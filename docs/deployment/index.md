@@ -4,66 +4,78 @@ title: Deployment
 permalink: /deployment/
 ---
 
-# Deployment
+This page is for running Statement AI for real users. `docker-compose.yml` already has safe defaults; the checklist shows what you have to add. All variables are explained under [Configuration](../configuration/index.md).
 
-`docker-compose.yml` has safe defaults for production. `docker-compose.dev.yml` adds what is convenient, but unsafe, for local development. This page lists what you still have to provide. Variable names are explained on the [Configuration]({{ '/configuration/' | relative_url }}) page.
+## Checklist
 
-## Compose services
+**Settings**
 
-| Service | Image and command | Purpose |
-| --- | --- | --- |
-| `web` | built from the `Dockerfile`, gunicorn serving `statement_ai.wsgi:application` on port `8001` | API and admin, published on `127.0.0.1:8001`. A health check polls `GET /health/` every 30 seconds. |
-| `migrate` | same image, `python manage.py migrate --noinput` | One-off. `web`, `worker` and `beat` wait for it to complete successfully. |
-| `worker` | same image, `celery -A statement_ai worker --loglevel=INFO --concurrency=2` | Processes statements, sends emails, runs scheduled jobs. |
-| `beat` | same image, `celery -A statement_ai beat` | Starts scheduled jobs. Run exactly one. |
-| `redis` | `redis:7-alpine` with AOF persistence, a 256 MB limit and `noeviction` | Celery broker and cache. |
-| `db` | `postgres:15-alpine` | Local PostgreSQL. Only with `COMPOSE_PROFILES=local-db`. |
+- [ ] `DEBUG=0`. The application then refuses to start until every [required setting](../configuration/index.md#production-checks) is present.
+- [ ] `SECRET_KEY`, `TWO_FACTOR_ENCRYPTION_KEY` and `RECOVERY_CODE_KEY` are three different random values, stored in a safe place. The second one needs a [special format](../configuration/index.md#authentication-and-passwords). With separate keys you can replace `SECRET_KEY` after an incident without breaking 2FA.
+- [ ] `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` name your real domains.
+- [ ] `DATA_RETENTION_DAYS` is set on purpose. It decides how long statements are kept.
+- [ ] `.env` is readable only by the user who starts the containers.
 
-Volumes: `postgres_data` for the database, `media_data` for uploaded PDFs (mounted at `/app/media`), and `redis_data`.
+**Network**
 
-All application containers run as an unprivileged user without Linux capabilities. The image contains only the application; `.dockerignore` keeps `.env` and the git history out.
+- [ ] A reverse proxy with TLS stands in front, see [below](#reverse-proxy).
+- [ ] `docker-compose.dev.yml` is **not** used. It mounts the source code and opens the PostgreSQL port.
+- [ ] The admin stays off, or every admin account uses 2FA and the proxy restricts `/admin/`.
 
-## Local development versus production
+**Data**
 
-| | Local development | Production |
-| --- | --- | --- |
-| `DEBUG` | `1` | `0` |
-| Hosts and CORS | Everything allowed | `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` required |
-| Email | Printed to the worker log | SMTP required, with TLS or SSL |
-| Link URLs | Default to `localhost:3000` | Absolute HTTPS URLs required |
-| Redis cache | Optional, in-process fallback | `REDIS_URL` required |
-| HTTPS | Not enforced | Redirect, HSTS and secure cookies |
-| Admin | On | Off unless `ADMIN_ENABLED=1` |
-| Secrets | Your own `SECRET_KEY` | Strong `SECRET_KEY`, stable `TWO_FACTOR_ENCRYPTION_KEY` |
+- [ ] The database and the `media_data` volume are backed up, and you have tested a restore. Backups keep deleted statements, so give them an end date too.
+- [ ] With Supabase, the Data API is [closed](../security/index.md#supabase) and `SUPABASE_DB_SSLROOTCERT` is set.
+- [ ] You are allowed to send your users' statements to Google, see [Third-party data transfer](../security/index.md#third-party-data-transfer).
 
-With `DEBUG=0` the application refuses to start unless the required settings are present; the list is on the Configuration page under [Production checks]({{ '/configuration/#production-checks' | relative_url }}).
+**Operation**
 
-## Before exposing the stack to real users
+- [ ] `worker` and `beat` are monitored as well as `web`. Without the worker, no email is sent and uploads stay `pending`. Without `beat`, nothing is deleted when its retention period ends.
 
-- **Put a TLS-terminating reverse proxy in front.** `web` runs gunicorn, which is a production WSGI server but should not face the internet directly. Set `NUM_PROXIES` to the exact number of proxies, and make the proxy overwrite `X-Forwarded-For` and `X-Forwarded-Proto`. Otherwise rate limits see the proxy's IP address and requests end in a redirect loop. If your proxy runs in another container, connect both through a Docker network instead of the published port.
-- **Never use `docker-compose.dev.yml`.** It mounts the source tree and publishes PostgreSQL.
-- **Protect the admin.** Leave it off, or enable 2FA for every admin account and restrict `/admin/` in the proxy.
-- **Use separate keys.** Set `TWO_FACTOR_ENCRYPTION_KEY` and `RECOVERY_CODE_KEY`, so `SECRET_KEY` can be changed after an incident.
-- **Close Supabase's Data API** if you use Supabase. See [Security]({{ '/security/#supabase' | relative_url }}).
-- **Back up your data.** The `postgres_data` volume lives on the Docker host. Use a managed or backed-up database, and back up `media_data` as well. Make sure your web server does not expose the media directory.
-- **Set the retention period on purpose.** `DATA_RETENTION_DAYS` decides how long statements survive.
-- **Review the Gemini data transfer.** Every uploaded PDF goes to Google. See [Security]({{ '/security/#third-party-data-transfer' | relative_url }}).
-- **Keep the worker and beat running.** Without the worker no email is sent and uploads stay `pending`. Without beat nothing is deleted when its retention period ends.
+Then start it:
 
-## Hosted database
+```bash
+docker compose up -d --build
+```
 
-Setting `DB_ENGINE=supabase` makes the application connect to a hosted Supabase PostgreSQL database instead of the `db` container. The setup is described under [Installation]({{ '/installation/#choose-a-database' | relative_url }}). A managed database, from Supabase or from a cloud provider, is the better choice than the local container for anything beyond development, because its data does not depend on a Docker volume on one host.
+## Services
 
-## Scaling notes
+| Service | Purpose |
+| --- | --- |
+| `web` | API and optional admin, on `127.0.0.1:8001`. A health check calls `/health/` every 30 seconds. |
+| `migrate` | Updates the database tables once per start. The other services wait for it. |
+| `worker` | Processes statements, sends emails and runs scheduled jobs. |
+| `beat` | Starts the scheduled jobs. Run exactly one. |
+| `redis` | Job queue and rate-limit counters. Limited to 256 MB and never drops data on its own, so monitor its memory. |
+| `db` | Local PostgreSQL, only with `COMPOSE_PROFILES=local-db`. |
 
-- The web container starts three gunicorn workers. Raise `GUNICORN_WORKERS` or run more web containers for more concurrent API requests.
-- The worker runs two processes. Raise `--concurrency` in `docker-compose.yml`, or run more worker containers, to process more statements in parallel. Each running job holds one Gemini request.
-- `GEMINI_MONTHLY_LIMIT_PER_USER` and the upload limit of 5 per hour per user cap how much each account can send to Gemini.
-- Rate-limit counters are shared across web processes only through Redis, so keep `REDIS_URL` pointed at a shared instance.
+The volumes are `postgres_data` for the database, `media_data` for the PDFs and `redis_data` for the queue.
+
+The application containers run as an unprivileged user without Linux capabilities. The image contains only the application, without `.env` and git history.
+
+## Reverse proxy
+
+`web` speaks plain HTTP and only accepts connections from its own host. A reverse proxy such as nginx or Caddy on the same host handles TLS. It has to:
+
+- **set** `X-Forwarded-For` and `X-Forwarded-Proto` itself and discard the values sent by clients
+- pass on the original `Host` header
+- accept request bodies of at least 11 MB
+
+Set `NUM_PROXIES` to the exact number of proxies. If it is too low, all users share one rate limit, and with `0` every request ends in a redirect loop. If it is too high, clients may be able to fake their address.
+
+If the proxy runs in a container, connect both through a Docker network instead of the published port.
+
+## Scaling
+
+- **More API requests:** raise `GUNICORN_WORKERS`, or run several `web` containers, each with its own published port.
+- **More statements at the same time:** raise `--concurrency` of the worker in `docker-compose.yml`, or run several `worker` containers. Every running job holds one Gemini request.
+- **Costs:** `GEMINI_MONTHLY_LIMIT_PER_USER` limits the uploads per user.
+- **Several hosts:** all containers need the same Redis, the same database and shared storage for the PDFs.
+- **Database:** a managed database is safer than the local container, because its data does not depend on one host.
 
 ## Related pages
 
-- [Installation]({{ '/installation/' | relative_url }})
-- [Configuration]({{ '/configuration/' | relative_url }})
-- [Security]({{ '/security/' | relative_url }})
-- [Troubleshooting]({{ '/troubleshooting/' | relative_url }})
+- [Installation](../installation/index.md)
+- [Configuration](../configuration/index.md)
+- [Security](../security/index.md)
+- [Troubleshooting](../troubleshooting/index.md)

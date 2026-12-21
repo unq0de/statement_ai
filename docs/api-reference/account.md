@@ -4,9 +4,7 @@ title: Account and Privacy Endpoints
 permalink: /api-reference/account/
 ---
 
-# Account and privacy endpoints
-
-These endpoints cover personal-data operations. Both require authentication.
+Export or delete everything stored about the logged-in user. Both endpoints require a login.
 
 ## Export personal data
 
@@ -79,11 +77,11 @@ curl -X DELETE http://localhost:8001/api/auth/account/ \
 
 `400` with `{"error": "Incorrect password."}` if the password is wrong, or `{"error": "A valid two-factor or recovery code is required."}`. Limited to 5 attempts per hour.
 
-This deletes the user, all statements, all transactions and the stored PDF files, and it cannot be undone. Audit events about the deletion are kept, with their actor reference set to null.
+This deletes the user, all statements, all transactions and the stored PDF files, and it cannot be undone. Audit events and usage records are kept without a reference to the user until their own retention period ends.
 
 ## Related pages
 
-- [API overview]({{ '/api-reference/' | relative_url }})
-- [Authentication endpoints]({{ '/api-reference/authentication/' | relative_url }})
-- [Statement endpoints]({{ '/api-reference/statements/' | relative_url }})
-- [Security]({{ '/security/' | relative_url }})
+- [API overview](index.md)
+- [Authentication endpoints](authentication.md)
+- [Statement endpoints](statements.md)
+- [Security](../security/index.md)

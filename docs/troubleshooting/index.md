@@ -4,9 +4,7 @@ title: Troubleshooting
 permalink: /troubleshooting/
 ---
 
-# Troubleshooting
-
-These are the problems you are most likely to meet while setting up and using the project, with causes that follow from the code and configuration.
+The most likely problems, with their causes and solutions. Start with the logs of the service that has the problem: `docker compose logs <service>`.
 
 ## Docker Compose fails to start
 
@@ -15,20 +13,13 @@ Check that Docker is running and that port `8001` is free (with `docker-compose.
 ```bash
 docker compose ps
 docker compose logs migrate
-docker compose logs web
-docker compose logs worker
-docker compose logs redis
-docker compose logs db
-docker compose logs beat
 ```
 
-`web`, `worker` and `beat` wait for the `migrate` service to finish successfully. If a migration fails or the database is unreachable, they stay down, so start with `docker compose logs migrate`.
+`migrate` runs first, and `web`, `worker` and `beat` start only if it succeeds. So its log is the place to look when they stay down.
 
-## The web container exits right after starting
+## `migrate` stops with a `RuntimeError`
 
-Startup stops with a `RuntimeError` that names the missing or unsafe setting. A missing `SECRET_KEY`, or one of the example values, always stops it. With `DEBUG=0` the possible causes also include a missing `ALLOWED_HOSTS`, `GEMINI_API_KEY`, `REDIS_URL` or `POSTGRES_PASSWORD`, a missing `EMAIL_HOST`, a default `DEFAULT_FROM_EMAIL`, no TLS or SSL for email, or link URLs that are not absolute HTTPS URLs. The full list is on the [Configuration]({{ '/configuration/#production-checks' | relative_url }}) page.
-
-Without `DEBUG=1` the application is in production mode. Set it for local work.
+A setting is missing or unsafe, and the message in `docker compose logs migrate` names it. A missing `SECRET_KEY`, or the example value, always stops the start. With `DEBUG=0`, all [production checks](../configuration/index.md#production-checks) apply. For local work, set `DEBUG=1`.
 
 ## Every request returns 400 "Invalid HTTP_HOST header"
 
@@ -36,11 +27,11 @@ Without `DEBUG=1` the application is in production mode. Set it for local work.
 
 ## Every request is redirected to HTTPS
 
-That is intended with `DEBUG=0`. Put a reverse proxy with TLS in front, set `NUM_PROXIES` and make the proxy send `X-Forwarded-Proto`. An endless redirect means that this header or `NUM_PROXIES` is missing.
+That is intended with `DEBUG=0`. Put a reverse proxy with TLS in front, set `NUM_PROXIES` and make the proxy send `X-Forwarded-Proto`. An endless redirect means that this header is missing or `NUM_PROXIES` is `0`.
 
 ## The containers cannot write to the media volume
 
-Volumes from older versions belong to root. See [Updating]({{ '/installation/#updating-from-a-version-with-the-cron-container' | relative_url }}).
+Volumes from older versions belong to root. Follow [Updating from a version with a cron container](../installation/index.md#updating-from-a-version-with-a-cron-container).
 
 ## `migrate` stops because of duplicate email addresses
 
@@ -60,15 +51,19 @@ A `401` means the token is missing, expired or revoked. Send `Authorization: Bea
 
 - The account has not been confirmed yet. Use the link from the confirmation email, or request a new one.
 - The password no longer meets the current policy, and the error message says to reset it.
-- You just logged out everywhere, changed the password, or enabled or disabled 2FA. Older tokens are revoked on purpose, so log in again.
+- The request to `/api/auth/login/2fa/` still carries an old `Authorization` header. Public endpoints must be called without it.
+
+Logging out everywhere, resetting the password, and enabling or disabling 2FA revoke all older tokens on purpose. Log in again afterwards.
 
 ## No confirmation or reset email arrives
 
-With `DEBUG=1`, emails are printed to the worker log, not sent: `docker compose logs worker | tail -n 40`. In production, check the SMTP settings and that the worker is running. No email is sent for addresses that already have an active account, or for accounts disabled by an administrator. Sending failures are logged but not reported to the client, so the API still answers `201` or `200`. If the link in the email is unusable, check `REGISTRATION_CONFIRMATION_URL` and `PASSWORD_RESET_URL`.
+With `DEBUG=1`, emails are not sent. They are printed to the worker log, `docker compose logs worker`.
+
+In production, check the SMTP settings and that the worker is running. No email is sent for addresses that already have an active account, or for accounts disabled by an administrator. Sending failures are logged but not reported to the client, so the API still answers `201` or `200`. If the link in the email is unusable, check `REGISTRATION_CONFIRMATION_URL` and `PASSWORD_RESET_URL`.
 
 ## Upload returns 400
 
-The part must be called `file` or `document`, contain a real PDF, and be at most 10 MB. The exact messages and the order of the checks are on the [Statement endpoints]({{ '/api-reference/statements/' | relative_url }}) page. Common causes are a file that is not a PDF, a corrupted or empty file, or an unsupported declared content type.
+The part must be called `file` or `document`, contain a real PDF, and be at most 10 MB. The exact messages and the order of the checks are on the [Statement endpoints](../api-reference/statements.md) page. Common causes are a file that is not a PDF, a corrupted or empty file, or an unsupported declared content type.
 
 ## Upload returns 429
 
@@ -101,7 +96,7 @@ Typical causes are a missing or invalid `GEMINI_API_KEY`, a PDF that Gemini cann
 
 ## Statements disappear
 
-The nightly cleanup deletes statements older than `DATA_RETENTION_DAYS`. Older copies of `.env.example` set it to `1`. Raise it and restore from backups if you have them; deleted statements cannot be recovered.
+The nightly cleanup deletes statements older than `DATA_RETENTION_DAYS`. Older copies of `.env.example` set it to `1`, which deletes statements after one day. Deleted statements can only come back from a backup.
 
 ## Statements are missing from a list
 
@@ -109,7 +104,7 @@ The API only returns statements that belong to the authenticated user. Check tha
 
 ## Rate limits seem wrong
 
-Counters live in the Django cache. Without `REDIS_URL` the cache is per process, so limits are not shared. Behind a reverse proxy, a wrong `NUM_PROXIES` makes every client look like the proxy's IP address, and one busy client can lock out all others. See the [Configuration]({{ '/configuration/#rate-limits' | relative_url }}) page.
+Counters live in the Django cache. Without `REDIS_URL` the cache is per process, so limits are not shared. Behind a reverse proxy, a wrong `NUM_PROXIES` makes every client look like the proxy's IP address, and one busy client can lock out all others. See the [Configuration](../configuration/index.md#rate-limits) page.
 
 ## Two-factor codes stop working
 
@@ -123,7 +118,7 @@ docker compose exec worker python manage.py delete_expired_data
 
 ## Related pages
 
-- [Installation]({{ '/installation/' | relative_url }})
-- [Configuration]({{ '/configuration/' | relative_url }})
-- [Features]({{ '/features/' | relative_url }})
-- [API reference]({{ '/api-reference/' | relative_url }})
+- [Installation](../installation/index.md)
+- [Configuration](../configuration/index.md)
+- [Features](../features/index.md)
+- [API reference](../api-reference/index.md)

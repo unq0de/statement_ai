@@ -4,9 +4,7 @@ title: Security and Privacy
 permalink: /security/
 ---
 
-# Security and privacy
-
-This project handles financial data, so access control and retention are central to the design. This page describes what the code actually does. It is not a compliance statement or legal advice.
+This page describes how Statement AI protects financial data, and where the limits are. It is not a compliance statement or legal advice.
 
 ## What is stored, and where
 
@@ -59,17 +57,13 @@ For an enrolled user, a correct password returns a single-use challenge (five mi
 
 ## Passwords
 
-The default policy requires at least 12 characters, rejects common passwords, rejects passwords too similar to the username or email, rejects all-numeric passwords, and requires at least one punctuation mark or symbol. Every rule except the minimum length can be switched off, and the length is configurable. See [Configuration]({{ '/configuration/' | relative_url }}).
+Passwords are stored with Django's default hashing. The [password rules](../configuration/index.md#authentication-and-passwords) also apply to existing accounts: a user whose correct password no longer meets them must reset it before logging in. Only someone who enters the correct password sees that message.
 
-At login, an account whose correct password no longer satisfies the policy is refused tokens and told to reset it. That message is only returned after the correct password was supplied, so it reveals nothing to someone guessing credentials.
-
-Password-reset requests and confirmation-resend requests return the same response whether or not an account matches the address. The reset token is checked again under a database row lock before the password changes.
+Requests for a password reset or a new confirmation email get the same answer whether or not an account matches.
 
 ## Rate limiting
 
-Every request under `/api/` is rate-limited before authentication and permission checks. Global and per-endpoint quotas use atomic fixed-window counters in the Django cache. Requests carrying a valid, unexpired access token are counted per user; all others per IP address. Failed logins are counted per IP address and username, and five failures trigger a 15-minute cooldown. A successful login clears that counter. In addition, 30 failures per hour for one username from all addresses block further attempts. Someone who knows a username can use this to lock its owner out for up to an hour; the limit is a compromise between that and distributed guessing. The username is hashed before it enters the cache.
-
-The complete table is on the [Configuration]({{ '/configuration/#rate-limits' | relative_url }}) page.
+Every request under `/api/` is rate-limited before authentication and permission checks. Global and per-endpoint quotas use atomic fixed-window counters in the Django cache. Requests carrying a valid, unexpired access token are counted per user; all others per IP address. Failed logins are counted per IP address and username, and repeated failures trigger a cooldown. A second counter covers all addresses together, which stops distributed guessing. The price is that someone who knows a username can lock its owner out for up to an hour. All limits are listed under [Configuration](../configuration/index.md#rate-limits).
 
 Operational notes:
 
@@ -144,22 +138,18 @@ select tablename from pg_tables where schemaname = 'public' and not rowsecurity;
 - The Compose setup serves the API with gunicorn over plain HTTP; TLS termination is left to a reverse proxy in front of it.
 - Statements, transactions and PDFs are not encrypted by the application.
 - An access token stays valid for up to 15 minutes after a normal logout. Logging out everywhere ends it at once.
-- Error responses use more than one JSON shape.
-- There is no duplicate detection, and no way to re-run a failed statement other than uploading it again.
+- Two-factor authentication cannot be made mandatory, not even for admins.
+- Uploaded files are not scanned for malware.
 
-## Recommendations for production
+## Before you go live
 
-- Keep `SECRET_KEY` and `TWO_FACTOR_ENCRYPTION_KEY` in a secret store and never commit `.env`.
-- Rotate the Gemini API key if it may have been exposed.
-- Use `DEBUG=0` and set explicit `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS`.
-- Terminate TLS in front of the application and set `NUM_PROXIES` to match.
-- Do not expose PostgreSQL or the media volume publicly, and back both up.
-- Before real customers use the service, have an independent penetration test done.
-- Review the [Deployment]({{ '/deployment/' | relative_url }}) page before going live.
+- Work through the [deployment checklist](../deployment/index.md#checklist).
+- Rotate `GEMINI_API_KEY` and `SECRET_KEY` if they may have been exposed.
+- Have an independent penetration test done before real customers use the service.
 
 ## Related pages
 
-- [Features]({{ '/features/' | relative_url }})
-- [Configuration]({{ '/configuration/' | relative_url }})
-- [Deployment]({{ '/deployment/' | relative_url }})
-- [Troubleshooting]({{ '/troubleshooting/' | relative_url }})
+- [Features](../features/index.md)
+- [Configuration](../configuration/index.md)
+- [Deployment](../deployment/index.md)
+- [Troubleshooting](../troubleshooting/index.md)

@@ -4,9 +4,7 @@ title: Statement Endpoints
 permalink: /api-reference/statements/
 ---
 
-# Statement endpoints
-
-These routes manage the bank statements that belong to the authenticated user. All of them require authentication. A statement that does not exist or belongs to someone else returns `404`.
+Upload, follow, read and delete the bank statements of the logged-in user. Every endpoint requires a login. A statement that does not exist or belongs to someone else returns `404`.
 
 ## Upload a statement
 
@@ -135,7 +133,7 @@ GET /api/statements/<id>/
 Authorization: Bearer <access_token>
 ```
 
-Returns the fields of a list item plus `transactions`, an array of all [transactions]({{ '/api-reference/transactions/#transaction-fields' | relative_url }}) of the statement.
+Returns the fields of a list item plus `transactions`, an array of all [transactions](transactions.md#transaction-fields) of the statement.
 
 ## Download the original PDF
 
@@ -184,7 +182,7 @@ GET /api/statements/analytics/
 Authorization: Bearer <access_token>
 ```
 
-Returns the AI evaluation of every statement that is processed and has one.
+Returns the AI evaluation of every completed statement that has one.
 
 ```json
 {
@@ -206,11 +204,11 @@ Nothing is aggregated and no ordering is applied. Statements that are pending, f
 | `is_processed` | boolean | `true` once processing finished successfully. |
 | `skipped_transactions` | integer | Rows Gemini returned that could not be used. |
 | `ai_evaluation` | string or null | Written by the AI, at most 2000 characters. It is based on the uploaded PDF, so treat it as untrusted text: escape it and do not turn links in it into clickable ones. |
-| `transactions` | array | Detail endpoint only. See the [transaction fields]({{ '/api-reference/transactions/#transaction-fields' | relative_url }}). |
+| `transactions` | array | Detail endpoint only. See the [transaction fields](transactions.md#transaction-fields). |
 
 ## Related pages
 
-- [API overview]({{ '/api-reference/' | relative_url }})
-- [Transaction endpoints]({{ '/api-reference/transactions/' | relative_url }})
-- [Account and privacy endpoints]({{ '/api-reference/account/' | relative_url }})
-- [Architecture]({{ '/architecture/#statement-processing' | relative_url }})
+- [API overview](index.md)
+- [Transaction endpoints](transactions.md)
+- [Account and privacy endpoints](account.md)
+- [Architecture](../architecture/index.md#statement-processing)

@@ -4,13 +4,11 @@ title: Development
 permalink: /development/
 ---
 
-# Development
-
-This page is for people who want to work on the code: the development environment, useful commands, tests, CI and a tour of the repository.
+This page is for people who want to change the code.
 
 ## Environment
 
-Use both Compose files, with `DEBUG=1`:
+Set up `.env` as in [Getting started](../getting-started/index.md), then start with both Compose files:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
@@ -32,12 +30,14 @@ docker compose logs -f beat
 
 # Django shell and migrations
 docker compose exec web python manage.py shell
-docker compose exec web python manage.py makemigrations  # needs write access for uid 1000
+docker compose exec web python manage.py makemigrations
 docker compose exec web python manage.py migrate
 
 # run the retention cleanup now
 docker compose exec worker python manage.py delete_expired_data
 ```
+
+The containers run with user ID 1000. If your own user has a different ID, `makemigrations` cannot write into your folder; run it outside the container.
 
 After adding a migration, either run `migrate` as shown, or run the `up` command from the top of this page again; the `migrate` service applies pending migrations on start.
 
@@ -50,7 +50,7 @@ export POSTGRES_HOST=localhost POSTGRES_USER=... POSTGRES_PASSWORD=... POSTGRES_
 python manage.py test
 ```
 
-With the development Compose files: `docker compose exec web python manage.py test`.
+These commands need the Python packages from [Running without Docker](../installation/index.md#running-without-docker) and a PostgreSQL user that may create databases. With the development containers, run `docker compose exec web python manage.py test` instead.
 
 The tests cover:
 
@@ -69,15 +69,15 @@ The tests cover:
 
 ## Test PDFs
 
-`tools/generate_test_statement_pdfs.py` writes synthetic statement PDFs to a git-ignored `testdata/` directory, so you can test uploads without real financial documents:
+`tools/generate_test_statement_pdfs.py` writes synthetic statement PDFs to a git-ignored `testdata/` directory, so you can test uploads without real financial documents. `statement_malformed.pdf` is not a PDF and must be refused by the API.
 
 ```bash
-python tools/generate_test_statement_pdfs.py
+python3 tools/generate_test_statement_pdfs.py
 ```
 
-## Linting, formatting and builds
+## Linting
 
-`ruff check .` runs the linter; the rules, including security checks, are in `ruff.toml`.
+`ruff check .` runs the linter; the rules, including security checks, are in `ruff.toml`. Install it with `pip install ruff`.
 
 ## Dependencies
 
@@ -99,7 +99,7 @@ Dependabot proposes weekly updates for Python packages, base images and GitHub A
 
 ## Debugging
 
-Logs go to stdout. Failed Gemini calls and processing exceptions are logged with tracebacks by `worker`. For a statement stuck in `failed`, read `docker compose logs worker` and open the Gemini usage records in the admin, where `error_type` holds the exception class. With `DEBUG=1`, outgoing emails are printed in the `worker` log.
+Logs go to stdout. Failed Gemini calls and processing exceptions are logged with tracebacks by `worker`. For a statement that ends up `failed`, read `docker compose logs worker` and open the Gemini usage records in the admin, where `error_type` holds the exception class. With `DEBUG=1`, outgoing emails are printed in the `worker` log.
 
 ## Code tour
 
@@ -144,10 +144,12 @@ A good order for reading the code: `urls.py`, then the file in `views/` for the 
 
 ## Working on the documentation
 
-The `docs/` directory is a Jekyll site built by `pages.yml` and published with GitHub Pages. Internal links use the `relative_url` filter, and the navigation is defined by `header_pages` in `docs/_config.yml`. Keep the pages in step with the code, especially the API reference and the configuration tables.
+The `docs/` directory is a Jekyll site built by `pages.yml` and published with GitHub Pages. The page title comes from the front matter, so the text starts without a heading. Link to other pages with relative paths to the `.md` file, such as `../configuration/index.md#rate-limits`; they work on GitHub and on the website. The navigation is defined by `header_pages` in `docs/_config.yml`.
+
+Every fact has one home: settings and limits in Configuration, endpoints in the API reference. Link to them instead of repeating them.
 
 ## Related pages
 
-- [Architecture]({{ '/architecture/' | relative_url }})
-- [Configuration]({{ '/configuration/' | relative_url }})
-- [Troubleshooting]({{ '/troubleshooting/' | relative_url }})
+- [Architecture](../architecture/index.md)
+- [Configuration](../configuration/index.md)
+- [Troubleshooting](../troubleshooting/index.md)
