@@ -11,6 +11,9 @@ SECRET_KEY = os.environ.get('SECRET_KEY', 'fallback-secret-key')
 DEBUG = os.environ.get('DEBUG', '0') == '1'
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY')
 GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite')
+GEMINI_TIMEOUT_SECONDS = int(os.environ.get('GEMINI_TIMEOUT_SECONDS') or 180)
+# Statements still 'processing' after this time lost their worker.
+STUCK_STATEMENT_MINUTES = 60
 REDIS_URL = os.environ.get('REDIS_URL')
 CELERY_BROKER_URL = os.environ.get(
     'CELERY_BROKER_URL', 'redis://redis:6379/0'
@@ -29,6 +32,10 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {'socket_connect_timeout': 2, 'socket_timeout'
 # retained before it becomes eligible for deletion by the
 # `delete_expired_data` management command.
 DATA_RETENTION_DAYS = int(os.environ.get('DATA_RETENTION_DAYS') or 365)
+# Registrations that were never confirmed are deleted after this many days.
+UNCONFIRMED_ACCOUNT_RETENTION_DAYS = int(
+    os.environ.get('UNCONFIRMED_ACCOUNT_RETENTION_DAYS') or 7
+)
 API_USAGE_TRACKING_ENABLED = os.environ.get(
     'API_USAGE_TRACKING_ENABLED', '1'
 ).strip().lower() in {'1', 'true', 'yes', 'on'}
@@ -105,6 +112,7 @@ MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
+    'statements.middleware.RequestSizeLimitMiddleware',
     'statements.middleware.APIUsageTrackingMiddleware',
     'statements.middleware.APIRateLimitMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -226,8 +234,9 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-MEDIA_URL = '/media/'
-MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+# Uploaded statements. There is deliberately no MEDIA_URL route: files are only
+# available through the authenticated download endpoint.
+MEDIA_ROOT = BASE_DIR / 'media'
 
 STORAGES = {
     'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
@@ -247,8 +256,13 @@ REST_FRAMEWORK = {
     # since-deleted user) come back as a clean JSON error instead of a
     # raw Django debug page / opaque 500. See statements/exceptions.py.
     'EXCEPTION_HANDLER': 'statements.exceptions.custom_exception_handler',
+    'DEFAULT_PAGINATION_CLASS': 'statements.pagination.StandardPagination',
     'NUM_PROXIES': int(os.environ.get('NUM_PROXIES', '0')),
 }
+
+# Checked against Content-Length before the body is read.
+MAX_REQUEST_BYTES = 1024 * 1024
+MAX_UPLOAD_REQUEST_BYTES = 11 * 1024 * 1024  # 10 MB file plus form overhead.
 
 API_RATE_LIMITS = {
     'anonymous': {'limit': 60, 'window_seconds': 60},

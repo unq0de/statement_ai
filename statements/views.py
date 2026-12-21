@@ -27,7 +27,11 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from .models import (
+    APIUsageRecord,
+    AuditEvent,
     BankStatement,
+    GeminiUsageRecord,
+    MonthlyUploadCount,
     Transaction,
     TwoFactorLoginChallenge,
     TwoFactorRecoveryCode,
@@ -36,6 +40,7 @@ from .models import (
 from .audit import record_audit_event
 from .serializers import (
     AccountDeleteSerializer,
+    BankStatementListSerializer,
     BankStatementSerializer,
     LogoutSerializer,
     PasswordResetConfirmSerializer,
@@ -50,6 +55,7 @@ from .serializers import (
     TransactionSerializer,
     UserRegistrationSerializer,
 )
+from .signals import delete_stored_file
 from .tasks import (
     process_statement_task,
     send_password_reset_email_task,
@@ -73,6 +79,24 @@ from .usage import get_current_month_window
 logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_ID = 2**63 - 1
+
+
+def _query_value(request, name):
+    """A query parameter that is safe to pass to PostgreSQL."""
+    value = request.query_params.get(name)
+    if value and '\0' in value:
+        raise ValidationError({name: ['Null characters are not allowed.']})
+    return value
+
+
+def _query_id(request, name):
+    value = _query_value(request, name)
+    if not value:
+        return None
+    if not value.isascii() or not value.isdigit() or int(value[:20]) > MAX_ID:
+        raise ValidationError({name: ['A valid ID is required.']})
+    return int(value)
 
 
 def _queue_email(task, argument):
@@ -87,12 +111,7 @@ def _is_valid_pdf_file(file_obj):
     if file_obj is None:
         return False
 
-    file_name = (file_obj.name or '').lower()
-    if not file_name.endswith('.pdf'):
-        # Some clients send no extension even for valid PDFs. Fall back to a
-        # file-signature check to avoid trusting only the filename.
-        pass
-
+    # Judge by content. Clients choose the filename and may leave it empty.
     sample = file_obj.read(4096)
     file_obj.seek(0)
     if not sample:
@@ -101,6 +120,7 @@ def _is_valid_pdf_file(file_obj):
     if sample.startswith(b'%PDF'):
         return True
 
+    file_name = (file_obj.name or '').lower()
     return file_name.endswith('.pdf') and b'%PDF' in sample[:2048]
 
 
@@ -822,7 +842,7 @@ class PasswordResetConfirmView(generics.GenericAPIView):
 class StatementListView(generics.ListAPIView):
 
     permission_classes = [permissions.IsAuthenticated]
-    serializer_class = BankStatementSerializer
+    serializer_class = BankStatementListSerializer
 
     def get_queryset(self):
         queryset = BankStatement.objects.filter(user=self.request.user)
@@ -832,10 +852,10 @@ class StatementListView(generics.ListAPIView):
             queryset = queryset.filter(is_processed=processed_value.lower() in {'1', 'true', 'yes', 'on'})
 
         ordering = self.request.query_params.get('ordering', '-uploaded_at')
-        if ordering in {'uploaded_at', '-uploaded_at'}:
-            return queryset.order_by(ordering)
-
-        return queryset.order_by('-uploaded_at')
+        if ordering not in {'uploaded_at', '-uploaded_at'}:
+            ordering = '-uploaded_at'
+        # The ID makes the order, and with it the paging, unambiguous.
+        return queryset.order_by(ordering, '-id')
 
 
 class StatementDetailView(generics.RetrieveDestroyAPIView):
@@ -854,8 +874,6 @@ class StatementDetailView(generics.RetrieveDestroyAPIView):
             target_type='statement',
             target_id=instance.pk,
         )
-        if instance.file:
-            instance.file.delete(save=False)
         instance.delete()
 
     def delete(self, request, *args, **kwargs):
@@ -902,45 +920,22 @@ class StatementUploadView(generics.CreateAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        statement = None
+        statement = BankStatement(user=request.user, file=file_obj)
         try:
             with transaction.atomic():
-                if settings.GEMINI_MONTHLY_LIMIT_PER_USER:
-                    user = User.objects.select_for_update().get(pk=request.user.pk)
-                    month_start, next_month = get_current_month_window()
-                    monthly_usage = BankStatement.objects.filter(
-                        user=user,
-                        uploaded_at__gte=month_start,
-                        uploaded_at__lt=next_month,
-                    ).count()
-                    if monthly_usage >= settings.GEMINI_MONTHLY_LIMIT_PER_USER:
-                        retry_after = max(
-                            1,
-                            math.ceil((next_month - timezone.localtime()).total_seconds()),
-                        )
-                        record_audit_event(
-                            'statement.upload.limit_reached',
-                            request=request,
-                            actor=user,
-                            outcome='failure',
-                            details={
-                                'limit': settings.GEMINI_MONTHLY_LIMIT_PER_USER,
-                                'used': monthly_usage,
-                            },
-                        )
-                        return Response(
-                            {
-                                'error': 'Monthly statement processing limit reached.',
-                                'limit': settings.GEMINI_MONTHLY_LIMIT_PER_USER,
-                                'used': monthly_usage,
-                            },
-                            status=status.HTTP_429_TOO_MANY_REQUESTS,
-                            headers={'Retry-After': str(retry_after)},
-                        )
-
-                statement = BankStatement.objects.create(
-                    user=request.user, file=file_obj
+                # The row lock makes parallel uploads of one user count correctly.
+                User.objects.select_for_update().get(pk=request.user.pk)
+                month_start, next_month = get_current_month_window()
+                usage, _ = MonthlyUploadCount.objects.get_or_create(
+                    user=request.user, month=month_start.date()
                 )
+                limit = settings.GEMINI_MONTHLY_LIMIT_PER_USER
+                if limit and usage.count >= limit:
+                    return self._limit_reached(request, limit, usage.count, next_month)
+
+                usage.count += 1
+                usage.save(update_fields=['count'])
+                statement.save()
                 record_audit_event(
                     'statement.upload.accepted',
                     request=request,
@@ -949,21 +944,24 @@ class StatementUploadView(generics.CreateAPIView):
                     target_id=statement.pk,
                     details={'file_size_bytes': file_obj.size},
                 )
-                transaction.on_commit(
-                    lambda statement_id=statement.pk: process_statement_task.delay(
-                        statement_id
-                    )
-                )
+        except Exception:
+            logger.exception('Could not store statement for processing.')
+            if statement.file and statement.file._committed:
+                delete_stored_file(statement.file.storage, statement.file.name)
+            return Response(
+                {'error': 'The file could not be stored for processing.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        # Only after the commit, so the worker is sure to find the statement.
+        try:
+            process_statement_task.delay(statement.pk)
         except Exception:
             logger.exception('Could not queue statement for processing.')
-            if statement is None:
-                return Response(
-                    {'error': 'The file could not be stored for processing.'},
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                )
             statement.processing_status = 'failed'
             statement.processing_error = 'Processing could not be queued.'
             statement.save(update_fields=['processing_status', 'processing_error'])
+            MonthlyUploadCount.objects.filter(pk=usage.pk).update(count=F('count') - 1)
             record_audit_event(
                 'statement.processing.enqueue_failed',
                 request=request,
@@ -994,6 +992,26 @@ class StatementUploadView(generics.CreateAPIView):
             status=status.HTTP_202_ACCEPTED,
         )
 
+    @staticmethod
+    def _limit_reached(request, limit, used, next_month):
+        record_audit_event(
+            'statement.upload.limit_reached',
+            request=request,
+            actor=request.user,
+            outcome='failure',
+            details={'limit': limit, 'used': used},
+        )
+        retry_after = max(1, math.ceil((next_month - timezone.localtime()).total_seconds()))
+        return Response(
+            {
+                'error': 'Monthly statement processing limit reached.',
+                'limit': limit,
+                'used': used,
+            },
+            status=status.HTTP_429_TOO_MANY_REQUESTS,
+            headers={'Retry-After': str(retry_after)},
+        )
+
 
 class StatementProcessingStatusView(generics.GenericAPIView):
     permission_classes = [permissions.IsAuthenticated]
@@ -1008,6 +1026,7 @@ class StatementProcessingStatusView(generics.GenericAPIView):
                 'statement_id': statement.pk,
                 'processing_status': statement.processing_status,
                 'is_processed': statement.is_processed,
+                'skipped_transactions': statement.skipped_transactions,
                 'error': statement.processing_error or None,
                 'ai_evaluation': statement.ai_evaluation,
             },
@@ -1023,15 +1042,15 @@ class TransactionListView(generics.ListAPIView):
     def get_queryset(self):
         queryset = Transaction.objects.filter(statement__user=self.request.user)
 
-        statement_id = self.request.query_params.get('statement_id')
-        if statement_id:
+        statement_id = _query_id(self.request, 'statement_id')
+        if statement_id is not None:
             queryset = queryset.filter(statement_id=statement_id)
 
-        category = self.request.query_params.get('category')
+        category = _query_value(self.request, 'category')
         if category:
             queryset = queryset.filter(category__iexact=category)
 
-        search = self.request.query_params.get('q')
+        search = _query_value(self.request, 'q')
         if search:
             queryset = queryset.filter(
                 Q(description__icontains=search) |
@@ -1040,10 +1059,9 @@ class TransactionListView(generics.ListAPIView):
             )
 
         ordering = self.request.query_params.get('ordering', '-date')
-        if ordering in {'date', '-date', 'amount', '-amount'}:
-            return queryset.order_by(ordering)
-
-        return queryset.order_by('-date')
+        if ordering not in {'date', '-date', 'amount', '-amount'}:
+            ordering = '-date'
+        return queryset.order_by(ordering, '-id')
 
 
 class TransactionDetailView(generics.RetrieveAPIView):
@@ -1078,18 +1096,9 @@ class StatementBulkDeleteView(generics.GenericAPIView):
 
     def delete(self, request, *args, **kwargs):
 
-        statements = BankStatement.objects.filter(user=request.user)
-        count = statements.count()
-
-        # Delete physical files from the server
-        for statement in statements:
-
-            if statement.file:
-
-                statement.file.delete(save=False)
-
-        # Delete from DB (transactions are cascade-deleted)
-        statements.delete()
+        # Files are removed by a post_delete signal, transactions by cascade.
+        _, per_model = BankStatement.objects.filter(user=request.user).delete()
+        count = per_model.get(BankStatement._meta.label, 0)
 
         record_audit_event(
             'statement.bulk_deleted',
@@ -1118,17 +1127,14 @@ class StatementFileDownloadView(APIView):
 
     def get(self, request, pk, *args, **kwargs):
 
+        statement = BankStatement.objects.filter(pk=pk, user=request.user).first()
+        if statement is None or not statement.file:
+            raise Http404
         try:
-
-            statement = BankStatement.objects.get(pk=pk, user=request.user)
-
-        except BankStatement.DoesNotExist:
-
-            raise Http404
-
-        if not statement.file:
-
-            raise Http404
+            stored_file = statement.file.open('rb')
+        except FileNotFoundError:
+            logger.error('The file of statement %s is missing.', statement.pk)
+            raise Http404 from None
 
         record_audit_event(
             'statement.file_downloaded',
@@ -1139,9 +1145,9 @@ class StatementFileDownloadView(APIView):
         )
 
         return FileResponse(
-            statement.file.open("rb"),
+            stored_file,
             as_attachment=True,
-            filename=statement.file.name.split("/")[-1],
+            filename=f'statement-{statement.pk}.pdf',
             content_type="application/pdf",
         )
 
@@ -1202,13 +1208,7 @@ class AccountDeleteView(generics.GenericAPIView):
             target_type='user',
             target_id=user.pk,
         )
-        for statement in BankStatement.objects.filter(user=user):
-
-            if statement.file:
-
-                statement.file.delete(save=False)
-
-        user.delete()  # cascades to statements/transactions
+        user.delete()  # Cascades to statements, their files and transactions.
 
         return Response(
             {"message": "Your account and all associated data were permanently deleted."},
@@ -1228,7 +1228,11 @@ class DataExportView(generics.GenericAPIView):
     def get(self, request, *args, **kwargs):
 
         user = request.user
-        statements = BankStatement.objects.filter(user=user).order_by("-id")
+        statements = (
+            BankStatement.objects.filter(user=user)
+            .prefetch_related('transactions')
+            .order_by('-id')
+        )
 
         data = {
             "user": {
@@ -1243,6 +1247,15 @@ class DataExportView(generics.GenericAPIView):
                 }
                 for statement in statements
             ],
+            'audit_events': AuditEvent.objects.filter(actor=user).values(
+                'created_at', 'event_type', 'outcome', 'target_type', 'target_id', 'details'
+            ),
+            'api_usage': APIUsageRecord.objects.filter(user=user).values(
+                'created_at', 'method', 'endpoint', 'status_code', 'request_size_bytes'
+            ),
+            'gemini_usage': GeminiUsageRecord.objects.filter(user=user).values(
+                'created_at', 'model_name', 'status', 'statement_id', 'total_tokens'
+            ),
         }
         record_audit_event(
             'data.exported',

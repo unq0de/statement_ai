@@ -1,7 +1,10 @@
+from datetime import timedelta
+
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from datetime import timedelta
+from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
 from statements.models import (
     APIUsageRecord,
@@ -10,54 +13,73 @@ from statements.models import (
     GeminiUsageRecord,
     TwoFactorLoginChallenge,
 )
+from statements.signals import delete_stored_file
+
+# Younger files may belong to an upload that is not committed yet.
+ORPHAN_MIN_AGE = timedelta(days=1)
+
+
+def _stored_files(storage, folder):
+    try:
+        folders, files = storage.listdir(folder)
+    except FileNotFoundError:
+        return
+    for name in files:
+        yield f'{folder}/{name}'
+    for name in folders:
+        yield from _stored_files(storage, f'{folder}/{name}')
+
+
+def delete_orphaned_files(now):
+    """Delete stored PDFs that no statement refers to."""
+    storage = BankStatement._meta.get_field('file').storage
+    count = 0
+    for name in _stored_files(storage, 'statements'):
+        if storage.get_modified_time(name) > now - ORPHAN_MIN_AGE:
+            continue
+        if not BankStatement.objects.filter(file=name).exists():
+            delete_stored_file(storage, name)
+            count += 1
+    return count
 
 
 class Command(BaseCommand):
     help = (
-        "Deletes expired bank statements, usage records, and audit events "
-        "according to their configured retention periods. Intended to be "
-        "run regularly via cron, e.g. daily."
+        'Deletes everything past its retention period: statements with their files, '
+        'usage records, audit events, unconfirmed accounts, expired tokens and 2FA '
+        'challenges, and files without a statement. Run daily by Celery beat.'
     )
 
     def handle(self, *args, **options):
-
         now = timezone.now()
-        cutoff = now - timedelta(days=settings.DATA_RETENTION_DAYS)
-        expired = BankStatement.objects.filter(uploaded_at__lt=cutoff)
-        count = expired.count()
 
-        for statement in expired:
+        def older_than(days):
+            return now - timedelta(days=days)
 
-            if statement.file:
+        usage_cutoff = older_than(settings.API_USAGE_RETENTION_DAYS)
+        # Files of deleted statements are removed by a post_delete signal.
+        expired = {
+            'bank statement(s)': BankStatement.objects.filter(
+                uploaded_at__lt=older_than(settings.DATA_RETENTION_DAYS)
+            ),
+            'API usage record(s)': APIUsageRecord.objects.filter(created_at__lt=usage_cutoff),
+            'Gemini usage record(s)': GeminiUsageRecord.objects.filter(created_at__lt=usage_cutoff),
+            'audit event(s)': AuditEvent.objects.filter(
+                created_at__lt=older_than(settings.AUDIT_LOG_RETENTION_DAYS)
+            ),
+            'unconfirmed account(s)': get_user_model().objects.filter(
+                is_active=False,
+                security_settings__email_confirmation_pending=True,
+                date_joined__lt=older_than(settings.UNCONFIRMED_ACCOUNT_RETENTION_DAYS),
+            ),
+            '2FA challenge(s)': TwoFactorLoginChallenge.objects.filter(expires_at__lt=now),
+            'expired token(s)': OutstandingToken.objects.filter(expires_at__lt=now),
+        }
 
-                statement.file.delete(save=False)
+        results = []
+        for label, queryset in expired.items():
+            _, per_model = queryset.delete()
+            results.append(f'{per_model.get(queryset.model._meta.label, 0)} {label}')
+        results.append(f'{delete_orphaned_files(now)} orphaned file(s)')
 
-        expired.delete()
-
-        usage_cutoff = now - timedelta(days=settings.API_USAGE_RETENTION_DAYS)
-        api_usage_count, _ = APIUsageRecord.objects.filter(
-            created_at__lt=usage_cutoff
-        ).delete()
-        gemini_usage_count, _ = GeminiUsageRecord.objects.filter(
-            created_at__lt=usage_cutoff
-        ).delete()
-        audit_cutoff = now - timedelta(days=settings.AUDIT_LOG_RETENTION_DAYS)
-        audit_count, _ = AuditEvent.objects.filter(
-            created_at__lt=audit_cutoff
-        ).delete()
-        expired_challenges, _ = TwoFactorLoginChallenge.objects.filter(
-            expires_at__lt=now
-        ).delete()
-
-        self.stdout.write(
-            self.style.SUCCESS(
-                f"Deleted {count} bank statement(s) older than "
-                f"{settings.DATA_RETENTION_DAYS} days, "
-                f"{api_usage_count} API usage record(s), and "
-                f"{gemini_usage_count} Gemini usage record(s) older than "
-                f"{settings.API_USAGE_RETENTION_DAYS} days, plus "
-                f"{audit_count} audit event(s) older than "
-                f"{settings.AUDIT_LOG_RETENTION_DAYS} days, and "
-                f"{expired_challenges} expired 2FA challenge(s)."
-            )
-        )
+        self.stdout.write(self.style.SUCCESS(f"Deleted {', '.join(results)}."))

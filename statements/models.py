@@ -1,5 +1,14 @@
-from django.db import models
+import uuid
+
 from django.contrib.auth.models import User
+from django.db import models
+from django.utils import timezone
+
+
+def statement_upload_path(instance, filename):
+    """Random name: original names often contain a person's name or IBAN."""
+    return f'statements/{timezone.now():%Y/%m}/{uuid.uuid4().hex}.pdf'
+
 
 class BankStatement(models.Model):
     PROCESSING_STATUS_CHOICES = [
@@ -10,7 +19,7 @@ class BankStatement(models.Model):
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='statements')
-    file = models.FileField(upload_to='statements/%Y/%m/')
+    file = models.FileField(upload_to=statement_upload_path)
     uploaded_at = models.DateTimeField(auto_now_add=True)
     processing_status = models.CharField(
         max_length=16,
@@ -18,11 +27,29 @@ class BankStatement(models.Model):
         default='pending',
     )
     processing_error = models.TextField(blank=True, default='')
+    processing_started_at = models.DateTimeField(blank=True, null=True)
     is_processed = models.BooleanField(default=False)
+    # Rows in the AI answer that were unusable and therefore left out.
+    skipped_transactions = models.PositiveIntegerField(default=0)
     ai_evaluation = models.TextField(blank=True, null=True)
 
     def __str__(self):
         return f"Statement ({self.user.username}) - {self.uploaded_at.strftime('%Y-%m-%d %H:%M')}"
+
+
+class MonthlyUploadCount(models.Model):
+    """Uploads per calendar month. Survives the deletion of statements, so
+    deleting them does not reset the monthly processing limit."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='monthly_upload_counts')
+    month = models.DateField()
+    count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'month'], name='unique_upload_count_per_month'),
+        ]
+
 
 class Transaction(models.Model):
     TYPE_CHOICES = [

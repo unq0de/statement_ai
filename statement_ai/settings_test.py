@@ -18,7 +18,6 @@ from .settings import *  # noqa: E402, F403
 CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
 CELERY_BROKER_URL = 'memory://'
 CELERY_TASK_ALWAYS_EAGER = True
-CELERY_TASK_EAGER_PROPAGATES = True
 
 # Real password hashing dominates the runtime and is not under test here.
 PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']

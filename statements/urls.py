@@ -58,7 +58,4 @@ urlpatterns = [
     # Transactions
     path('transactions/', TransactionListView.as_view(), name='transaction_list'),
     path('transactions/<int:pk>/', TransactionDetailView.as_view(), name='transaction_detail'),
-
-    # Compatibility aliases
-    path('analytics/', AnalyticsView.as_view(), name='analytics_alias'),
 ]

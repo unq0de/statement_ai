@@ -15,6 +15,24 @@ from .throttles import hit_rate_limit
 logger = logging.getLogger(__name__)
 
 
+class RequestSizeLimitMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        limit = settings.MAX_REQUEST_BYTES
+        if request.path_info == '/api/statements/upload/':
+            limit = settings.MAX_UPLOAD_REQUEST_BYTES
+        try:
+            # Django reads at most this many bytes, so the header can be trusted.
+            size = int(request.META.get('CONTENT_LENGTH') or 0)
+        except ValueError:
+            size = 0
+        if size > limit:
+            return JsonResponse({'error': 'Request body too large.'}, status=413)
+        return self.get_response(request)
+
+
 class APIUsageTrackingMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response

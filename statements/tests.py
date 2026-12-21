@@ -1279,8 +1279,8 @@ class StatementApiTests(TestCase):
 
         response = self.client.get('/api/transactions/')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data[0]['description'], 'Lunch')
-        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data['results'][0]['description'], 'Lunch')
+        self.assertEqual(response.data['count'], 1)
 
     def test_statement_and_transaction_detail_endpoints_work(self):
         self.authenticate()
@@ -1340,8 +1340,8 @@ class StatementApiTests(TestCase):
             '/api/transactions/?category=Groceries%20%26%20Food&ordering=-date'
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['description'], 'Groceries')
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['description'], 'Groceries')
 
     @patch('statements.services.types.Part.from_bytes', return_value='pdf part')
     @patch('statements.services._get_gemini_client')

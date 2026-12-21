@@ -286,23 +286,23 @@ class TransactionSerializer(serializers.ModelSerializer):
         model = Transaction
         fields = ['id', 'date', 'payee_payer', 'description', 'amount', 'transaction_type', 'category']
 
-class BankStatementSerializer(serializers.ModelSerializer):
-    transactions = TransactionSerializer(many=True, read_only=True)
-
+class BankStatementListSerializer(serializers.ModelSerializer):
     class Meta:
         model = BankStatement
         fields = [
             'id',
-            'file',
             'uploaded_at',
             'processing_status',
             'is_processed',
-            'ai_evaluation',
-            'transactions',
-        ]
-        read_only_fields = [
-            'processing_status',
-            'is_processed',
-            'uploaded_at',
+            'skipped_transactions',
             'ai_evaluation',
         ]
+        read_only_fields = fields
+
+
+class BankStatementSerializer(BankStatementListSerializer):
+    transactions = TransactionSerializer(many=True, read_only=True)
+
+    class Meta(BankStatementListSerializer.Meta):
+        fields = [*BankStatementListSerializer.Meta.fields, 'transactions']
+        read_only_fields = fields
