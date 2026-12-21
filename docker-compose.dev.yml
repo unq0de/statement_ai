@@ -1,0 +1,24 @@
+# Development additions: live source code, automatic reload, database port on
+# this machine. Never use this file in production.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+
+x-source: &source
+  volumes:
+    - .:/app
+    - media_data:/app/media
+
+services:
+  web:
+    <<: *source
+    command: gunicorn statement_ai.wsgi:application --bind 0.0.0.0:8001 --threads 4 --worker-tmp-dir /dev/shm --reload
+  migrate:
+    volumes:
+      - .:/app
+  worker:
+    <<: *source
+  beat:
+    volumes:
+      - .:/app
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"

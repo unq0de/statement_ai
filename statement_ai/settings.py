@@ -5,10 +5,41 @@ from pathlib import Path
 from datetime import timedelta
 from urllib.parse import urlsplit
 
+from celery.schedules import crontab
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = os.environ.get('SECRET_KEY', 'fallback-secret-key')
-DEBUG = os.environ.get('DEBUG', '0') == '1'
+TRUE_VALUES = {'1', 'true', 'yes', 'on'}
+
+
+def env_bool(name, default=False):
+    value = os.environ.get(name, '').strip().lower()
+    return value in TRUE_VALUES if value else default
+
+
+def env_list(name):
+    return [item.strip() for item in os.environ.get(name, '').split(',') if item.strip()]
+
+
+# Values published in this repository. Anyone could sign tokens with them.
+PUBLIC_PLACEHOLDERS = {
+    '',
+    'fallback-secret-key',
+    'change-me-to-a-long-random-string',
+    'your-gemini-api-key',
+    'statement_ai_password',
+    'Test123!',
+}
+
+DEBUG = env_bool('DEBUG')
+SECRET_KEY = os.environ.get('SECRET_KEY', '')
+if SECRET_KEY in PUBLIC_PLACEHOLDERS:
+    raise RuntimeError(
+        'SECRET_KEY must be set to a private random value. Generate one with: '
+        'python -c "import secrets; print(secrets.token_urlsafe(50))"'
+    )
+if not DEBUG and len(SECRET_KEY) < 32:
+    raise RuntimeError('SECRET_KEY must have at least 32 characters in production.')
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY')
 GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite')
 GEMINI_TIMEOUT_SECONDS = int(os.environ.get('GEMINI_TIMEOUT_SECONDS') or 180)
@@ -25,6 +56,17 @@ CELERY_TASK_IGNORE_RESULT = True
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_BEAT_SCHEDULE = {
+    'delete-expired-data': {
+        'task': 'statements.tasks.delete_expired_data_task',
+        'schedule': crontab(hour=3, minute=0),
+    },
+    'fail-stuck-statements': {
+        'task': 'statements.tasks.fail_stuck_statements_task',
+        'schedule': timedelta(minutes=10),
+        'options': {'expires': 600},
+    },
+}
 # Keep requests that queue a task from hanging when Redis is unreachable.
 CELERY_BROKER_TRANSPORT_OPTIONS = {'socket_connect_timeout': 2, 'socket_timeout': 5}
 
@@ -36,9 +78,7 @@ DATA_RETENTION_DAYS = int(os.environ.get('DATA_RETENTION_DAYS') or 365)
 UNCONFIRMED_ACCOUNT_RETENTION_DAYS = int(
     os.environ.get('UNCONFIRMED_ACCOUNT_RETENTION_DAYS') or 7
 )
-API_USAGE_TRACKING_ENABLED = os.environ.get(
-    'API_USAGE_TRACKING_ENABLED', '1'
-).strip().lower() in {'1', 'true', 'yes', 'on'}
+API_USAGE_TRACKING_ENABLED = env_bool('API_USAGE_TRACKING_ENABLED', True)
 API_USAGE_RETENTION_DAYS = int(os.environ.get('API_USAGE_RETENTION_DAYS', '90'))
 AUDIT_LOG_RETENTION_DAYS = int(os.environ.get('AUDIT_LOG_RETENTION_DAYS', '365'))
 GEMINI_MONTHLY_LIMIT_PER_USER = int(
@@ -46,18 +86,18 @@ GEMINI_MONTHLY_LIMIT_PER_USER = int(
 )
 # The admin has full access to every account. Outside of development it is only
 # reachable when it is switched on deliberately.
-ADMIN_ENABLED = os.environ.get('ADMIN_ENABLED', '1' if DEBUG else '0').strip().lower() in {
-    '1', 'true', 'yes', 'on'
-}
-TWO_FACTOR_ENABLED = os.environ.get('TWO_FACTOR_ENABLED', '1').strip().lower() in {
-    '1', 'true', 'yes', 'on'
-}
+ADMIN_ENABLED = env_bool('ADMIN_ENABLED', DEBUG)
+TWO_FACTOR_ENABLED = env_bool('TWO_FACTOR_ENABLED', True)
 TWO_FACTOR_ISSUER = os.environ.get('TWO_FACTOR_ISSUER', 'Statement AI')
-TWO_FACTOR_ENCRYPTION_KEY = os.environ.get('TWO_FACTOR_ENCRYPTION_KEY') or (
+# Comma-separated. The first key encrypts, all keys decrypt, so a new key can be
+# put in front while old secrets stay readable.
+TWO_FACTOR_ENCRYPTION_KEYS = env_list('TWO_FACTOR_ENCRYPTION_KEY') or [
     base64.urlsafe_b64encode(
         hashlib.sha256(f'{SECRET_KEY}:statement-ai-two-factor'.encode()).digest()
     ).decode()
-)
+]
+# Changing this key invalidates all existing recovery codes.
+RECOVERY_CODE_KEY = os.environ.get('RECOVERY_CODE_KEY') or SECRET_KEY
 TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS = int(
     os.environ.get('TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS', '300')
 )
@@ -80,17 +120,36 @@ if TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS < 1:
 if TWO_FACTOR_RECOVERY_CODE_COUNT < 1:
     raise RuntimeError('TWO_FACTOR_RECOVERY_CODE_COUNT must be at least 1.')
 
-if not DEBUG:
-    if not SECRET_KEY or SECRET_KEY == 'fallback-secret-key':
-        raise RuntimeError("SECRET_KEY must be set via environment variable in production.")
-    if not GEMINI_API_KEY:
-        raise RuntimeError("GEMINI_API_KEY must be set in production.")
-    ALLOWED_HOSTS = [h for h in os.environ.get('ALLOWED_HOSTS', '').split(',') if h]
-    CORS_ALLOW_ALL_ORIGINS = False
-    CORS_ALLOWED_ORIGINS = [o for o in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',') if o]
-else:
+if DEBUG:
     ALLOWED_HOSTS = ['*']
     CORS_ALLOW_ALL_ORIGINS = True
+else:
+    if (GEMINI_API_KEY or '') in PUBLIC_PLACEHOLDERS:
+        raise RuntimeError('GEMINI_API_KEY must be set in production.')
+    ALLOWED_HOSTS = env_list('ALLOWED_HOSTS')
+    if not ALLOWED_HOSTS or '*' in ALLOWED_HOSTS:
+        raise RuntimeError('ALLOWED_HOSTS must list the public host names in production.')
+    CORS_ALLOW_ALL_ORIGINS = False
+    CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS')
+
+# --------------------------------------------------------------------------
+# HTTPS
+#
+# TLS ends at a reverse proxy. X-Forwarded-Proto is only believed when
+# NUM_PROXIES says there is one; otherwise clients could fake it.
+# --------------------------------------------------------------------------
+NUM_PROXIES = int(os.environ.get('NUM_PROXIES') or 0)
+if NUM_PROXIES > 0:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', not DEBUG)
+SECURE_REDIRECT_EXEMPT = [r'^health/$']  # Called over HTTP inside the container.
+SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS') or (0 if DEBUG else 31536000))
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_AGE = 8 * 60 * 60  # Only the admin uses sessions.
+# Subdomains and browser preload lists affect other sites of the operator, so
+# they are left to the reverse proxy.
+SILENCED_SYSTEM_CHECKS = ['security.W005', 'security.W021']
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -156,6 +215,14 @@ WSGI_APPLICATION = 'statement_ai.wsgi.application'
 DB_ENGINE = os.environ.get('DB_ENGINE', 'local')
 
 if DB_ENGINE == 'supabase':
+    # 'require' encrypts but accepts any server. With the certificate from the
+    # Supabase dashboard the identity of the server is verified as well.
+    SUPABASE_TLS = {'sslmode': os.environ.get('SUPABASE_DB_SSLMODE') or 'require'}
+    if os.environ.get('SUPABASE_DB_SSLROOTCERT'):
+        SUPABASE_TLS = {
+            'sslmode': 'verify-full',
+            'sslrootcert': os.environ['SUPABASE_DB_SSLROOTCERT'],
+        }
     # Values come from Supabase Dashboard -> Project Settings -> Database
     # -> "Connection parameters" (use the "Session pooler" or "Transaction
     # pooler" host for most deployments; the direct host also works for
@@ -168,10 +235,7 @@ if DB_ENGINE == 'supabase':
             'PASSWORD': os.environ.get('SUPABASE_DB_PASSWORD'),
             'HOST': os.environ.get('SUPABASE_DB_HOST'),
             'PORT': os.environ.get('SUPABASE_DB_PORT', '5432'),
-            'OPTIONS': {
-                # Supabase requires TLS on all connections.
-                'sslmode': os.environ.get('SUPABASE_DB_SSLMODE', 'require'),
-            },
+            'OPTIONS': SUPABASE_TLS,
             'CONN_MAX_AGE': int(os.environ.get('SUPABASE_DB_CONN_MAX_AGE', '60')),
         }
     }
@@ -190,23 +254,21 @@ else:
             'ENGINE': 'django.db.backends.postgresql',
             'NAME': os.environ.get('POSTGRES_DB', 'statement_ai_db'),
             'USER': os.environ.get('POSTGRES_USER', 'statement_ai_user'),
-            'PASSWORD': os.environ.get('POSTGRES_PASSWORD', 'statement_ai_password'),
+            'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
             'HOST': os.environ.get('POSTGRES_HOST', 'db'),
             'PORT': os.environ.get('POSTGRES_PORT', '5432'),
         }
     }
 
+    if not DEBUG and DATABASES['default']['PASSWORD'] in PUBLIC_PLACEHOLDERS:
+        raise RuntimeError('POSTGRES_PASSWORD must be set to a private value in production.')
+
 PASSWORD_MIN_LENGTH = int(os.environ.get('PASSWORD_MIN_LENGTH', '12'))
 if PASSWORD_MIN_LENGTH < 1:
     raise RuntimeError('PASSWORD_MIN_LENGTH must be at least 1.')
 
-
-def _password_check_enabled(name):
-    return os.environ.get(name, '1').strip().lower() in {'1', 'true', 'yes', 'on'}
-
-
 AUTH_PASSWORD_VALIDATORS = []
-if _password_check_enabled('PASSWORD_CHECK_USER_ATTRIBUTES'):
+if env_bool('PASSWORD_CHECK_USER_ATTRIBUTES', True):
     AUTH_PASSWORD_VALIDATORS.append(
         {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'}
     )
@@ -214,15 +276,15 @@ AUTH_PASSWORD_VALIDATORS.append({
     'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
     'OPTIONS': {'min_length': PASSWORD_MIN_LENGTH},
 })
-if _password_check_enabled('PASSWORD_CHECK_COMMON'):
+if env_bool('PASSWORD_CHECK_COMMON', True):
     AUTH_PASSWORD_VALIDATORS.append(
         {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'}
     )
-if _password_check_enabled('PASSWORD_CHECK_NUMERIC'):
+if env_bool('PASSWORD_CHECK_NUMERIC', True):
     AUTH_PASSWORD_VALIDATORS.append(
         {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'}
     )
-if _password_check_enabled('PASSWORD_CHECK_SPECIAL_CHARACTERS'):
+if env_bool('PASSWORD_CHECK_SPECIAL_CHARACTERS', True):
     AUTH_PASSWORD_VALIDATORS.append(
         {'NAME': 'statements.password_validators.SpecialCharacterValidator'}
     )
@@ -257,7 +319,7 @@ REST_FRAMEWORK = {
     # raw Django debug page / opaque 500. See statements/exceptions.py.
     'EXCEPTION_HANDLER': 'statements.exceptions.custom_exception_handler',
     'DEFAULT_PAGINATION_CLASS': 'statements.pagination.StandardPagination',
-    'NUM_PROXIES': int(os.environ.get('NUM_PROXIES', '0')),
+    'NUM_PROXIES': NUM_PROXIES,
 }
 
 # Checked against Content-Length before the body is read.
@@ -310,12 +372,10 @@ EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
 EMAIL_PORT = int(os.environ.get('EMAIL_PORT') or 587)
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
-EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', '').lower() in {'1', 'true', 'yes'}
-EMAIL_USE_SSL = os.environ.get('EMAIL_USE_SSL', '').lower() in {'1', 'true', 'yes'}
+EMAIL_USE_TLS = env_bool('EMAIL_USE_TLS')
+EMAIL_USE_SSL = env_bool('EMAIL_USE_SSL')
 EMAIL_TIMEOUT = int(os.environ.get('EMAIL_TIMEOUT') or 10)
-EMAIL_USE_HTML_TEMPLATES = os.environ.get(
-    'EMAIL_USE_HTML_TEMPLATES', '0'
-).strip().lower() in {'1', 'true', 'yes', 'on'}
+EMAIL_USE_HTML_TEMPLATES = env_bool('EMAIL_USE_HTML_TEMPLATES')
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL') or 'webmaster@localhost'
 PASSWORD_RESET_TIMEOUT = int(os.environ.get('PASSWORD_RESET_TIMEOUT') or 3600)
 PASSWORD_RESET_URL = os.environ.get('PASSWORD_RESET_URL') or (

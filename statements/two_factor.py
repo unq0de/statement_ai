@@ -5,7 +5,7 @@ import time
 from datetime import timedelta
 
 import pyotp
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -25,10 +25,7 @@ def get_security_settings(user, create=True):
 
 
 def _fernet():
-    key = settings.TWO_FACTOR_ENCRYPTION_KEY
-    if isinstance(key, str):
-        key = key.encode()
-    return Fernet(key)
+    return MultiFernet([Fernet(key) for key in settings.TWO_FACTOR_ENCRYPTION_KEYS])
 
 
 def encrypt_totp_secret(secret):
@@ -60,7 +57,7 @@ def consume_totp_code(security_settings, secret, code):
 def hash_recovery_code(code):
     normalized = ''.join(character for character in code.upper() if character.isalnum())
     return hmac.new(
-        str(settings.SECRET_KEY).encode(),
+        settings.RECOVERY_CODE_KEY.encode(),
         normalized.encode(),
         hashlib.sha256,
     ).hexdigest()

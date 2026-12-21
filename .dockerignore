@@ -1,0 +1,13 @@
+# Everything is excluded unless the application needs it, so secrets, git
+# history and local data can never end up in an image by accident.
+*
+!manage.py
+!requirements.txt
+!statement_ai/
+!statements/
+!templates/
+!docker/
+**/__pycache__
+**/tests*
+**/settings_test.py
+**/.env*

@@ -31,7 +31,11 @@ urlpatterns = [
     # Auth
     path('auth/register/', RegisterView.as_view(), name='auth_register'),
     path('auth/register/confirm/', RegistrationConfirmView.as_view(), name='auth_register_confirm'),
-    path('auth/register/resend-confirmation/', RegistrationConfirmationRequestView.as_view(), name='auth_register_resend_confirmation'),
+    path(
+        'auth/register/resend-confirmation/',
+        RegistrationConfirmationRequestView.as_view(),
+        name='auth_register_resend_confirmation',
+    ),
     path('auth/login/', LoginView.as_view(), name='token_obtain_pair'),
     path('auth/logout/', LogoutView.as_view(), name='auth_logout'),
     path('auth/login/2fa/', TwoFactorLoginView.as_view(), name='token_obtain_pair_2fa'),
@@ -49,7 +53,11 @@ urlpatterns = [
     # Statements
     path('statements/', StatementListView.as_view(), name='statement_list'),
     path('statements/upload/', StatementUploadView.as_view(), name='statement_upload'),
-    path('statements/<int:pk>/status/', StatementProcessingStatusView.as_view(), name='statement_processing_status'),
+    path(
+        'statements/<int:pk>/status/',
+        StatementProcessingStatusView.as_view(),
+        name='statement_processing_status',
+    ),
     path('statements/analytics/', AnalyticsView.as_view(), name='statement_analytics'),
     path('statements/delete-all/', StatementBulkDeleteView.as_view(), name='statement_bulk_delete'),
     path('statements/<int:pk>/', StatementDetailView.as_view(), name='statement_detail'),

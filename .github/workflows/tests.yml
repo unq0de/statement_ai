@@ -47,5 +47,31 @@ jobs:
         run: python manage.py makemigrations --check --dry-run --settings statement_ai.settings_test
       - name: Tests
         run: python manage.py test
+      - name: Django deployment checks with production settings
+        env:
+          DEBUG: '0'
+          SECRET_KEY: ci-only-ci-only-ci-only-ci-only-ci-only-ci-only-0123456789
+          GEMINI_API_KEY: ci-only
+          REDIS_URL: redis://localhost:6379/1
+          ALLOWED_HOSTS: api.example.com
+          EMAIL_HOST: smtp.example.com
+          EMAIL_USE_TLS: '1'
+          DEFAULT_FROM_EMAIL: no-reply@example.com
+          PASSWORD_RESET_URL: https://app.example.com/reset/
+          REGISTRATION_CONFIRMATION_URL: https://app.example.com/confirm/
+        run: python manage.py check --deploy --fail-level WARNING
       - name: Known vulnerabilities in dependencies
         run: pip-audit --require-hashes -r requirements.txt
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: docker build -t statement-ai:ci .
+      - name: No secrets, no git history, no root
+        run: |
+          test "$(docker run --rm statement-ai:ci id -u)" != 0
+          docker run --rm statement-ai:ci sh -c '! ls -d /app/.env* /app/.git 2>/dev/null'

@@ -32,9 +32,7 @@ class HealthCheckTests(TestCase):
         response = self.client.get('/health/')
 
         self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload['status'], 'ok')
-        self.assertEqual(payload['checks'], {'database': 'ok', 'cache': 'ok'})
+        self.assertEqual(response.json(), {'status': 'ok'})
 
     def test_health_check_rejects_other_methods(self):
         response = self.client.post('/health/')
@@ -51,10 +49,7 @@ class HealthCheckTests(TestCase):
         response = self.client.get('/health/')
 
         self.assertEqual(response.status_code, 503)
-        payload = response.json()
-        self.assertEqual(payload['status'], 'error')
-        self.assertEqual(payload['checks']['database'], 'error')
-        self.assertEqual(payload['checks']['cache'], 'ok')
+        self.assertEqual(response.json(), {'status': 'error'})
 
     @patch('django.utils.log.AdminEmailHandler.emit')
     @patch('statements.views.cache')
@@ -64,10 +59,7 @@ class HealthCheckTests(TestCase):
         response = self.client.get('/health/')
 
         self.assertEqual(response.status_code, 503)
-        payload = response.json()
-        self.assertEqual(payload['status'], 'error')
-        self.assertEqual(payload['checks']['database'], 'ok')
-        self.assertEqual(payload['checks']['cache'], 'error')
+        self.assertEqual(response.json(), {'status': 'error'})
 
 
 class StatementApiTests(TestCase):

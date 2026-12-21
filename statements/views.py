@@ -136,26 +136,25 @@ def health_check(request):
 
     Mounted outside /api/, so usage tracking and rate limiting do not apply.
     """
-    checks = {}
+    healthy = True
     try:
         with connection.cursor() as cursor:
             cursor.execute('SELECT 1')
-        checks['database'] = 'ok'
     except Exception:
         logger.exception('Health check database probe failed.')
-        checks['database'] = 'error'
+        healthy = False
 
     try:
         cache.set('health-check', 'ok', timeout=10)
-        checks['cache'] = 'ok' if cache.get('health-check') == 'ok' else 'error'
+        if cache.get('health-check') != 'ok':
+            raise RuntimeError('The cache did not return the stored value.')
     except Exception:
         logger.exception('Health check cache probe failed.')
-        checks['cache'] = 'error'
+        healthy = False
 
-    healthy = all(value == 'ok' for value in checks.values())
+    # The endpoint is public, so the failing component is only named in the log.
     return JsonResponse(
-        {'status': 'ok' if healthy else 'error', 'checks': checks},
-        status=200 if healthy else 503,
+        {'status': 'ok' if healthy else 'error'}, status=200 if healthy else 503
     )
 
 
@@ -1110,7 +1109,10 @@ class StatementBulkDeleteView(generics.GenericAPIView):
 
         return Response(
             {
-                "message": f"{count} bank statement(s) and all related transactions were deleted successfully."
+                'message': (
+                    f'{count} bank statement(s) and all related transactions '
+                    'were deleted successfully.'
+                )
             },
             status=status.HTTP_200_OK,
         )
