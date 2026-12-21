@@ -2,93 +2,192 @@
 
 # Statement AI
 
-### A REST API that reads bank statement PDFs with Google Gemini and stores categorized transactions
+**A REST API that turns bank statement PDFs into categorized transactions, using Google Gemini**
 
 <p>
-  <img src="https://img.shields.io/badge/python-3.13-blue?logo=python&logoColor=white" alt="Python" />
-  <img src="https://img.shields.io/badge/django-5.2%20LTS-092E20?logo=django&logoColor=white" alt="Django" />
-  <img src="https://img.shields.io/badge/AI-Google%20Gemini-8E75B2?logo=googlegemini&logoColor=white" alt="Gemini" />
-  <img src="https://img.shields.io/badge/queue-Celery%20%2B%20Redis-37814A?logo=celery&logoColor=white" alt="Celery and Redis" />
-  <img src="https://img.shields.io/badge/database-PostgreSQL%2015-336791?logo=postgresql&logoColor=white" alt="PostgreSQL" />
-  <img src="https://img.shields.io/badge/license-MIT-green" alt="License" />
+  <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13" />
+  <img src="https://img.shields.io/badge/Django-5.2%20LTS-092E20?logo=django&logoColor=white" alt="Django 5.2 LTS" />
+  <img src="https://img.shields.io/badge/PostgreSQL-15-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 15" />
+  <img src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" alt="Docker Compose" />
+  <img src="https://img.shields.io/badge/License-MIT-green" alt="MIT License" />
 </p>
 
-[Documentation](https://unq0de.github.io/statement_ai/) •
-[API reference](docs/api-reference/index.md) •
-[Configuration](docs/configuration/index.md) •
-[Security](docs/security/index.md) •
-[Deployment](docs/deployment/index.md)
+[Quick start](#quick-start) ·
+[Features](#features) ·
+[API](#api-at-a-glance) ·
+[Documentation](#documentation) ·
+[Security](docs/security/index.md)
 
 </div>
 
-## What it does
+## Overview
 
-You upload a PDF bank statement. A background worker sends it to Google Gemini, which extracts and categorizes every transaction and writes a summary of up to three sentences. You read the result through a REST API.
+Upload a bank statement as a PDF, in any language. Statement AI has Google Gemini read it, checks the answer and stores every transaction as structured data:
 
-- Registration with email confirmation, JWT login with revocable tokens, optional two-factor authentication
-- PDF upload up to 10 MB, processed in the background with a visible status
-- Transactions with search, filters and paging
-- PDF download, JSON export, deletion of statements or the whole account
-- Automatic deletion after a configurable retention period
-- Rate limits, audit log and usage records
+```json
+{
+  "id": 12,
+  "date": "2026-10-05",
+  "payee_payer": "Supermarket",
+  "description": "Weekly groceries",
+  "amount": "-65.40",
+  "transaction_type": "CARD_PAYMENT",
+  "category": "Groceries & Food"
+}
+```
 
-It does not parse PDFs locally, does not let you edit transactions, and does not calculate statistics.
+It is a backend for developers who build budgeting apps, finance dashboards or data pipelines. There is no web interface.
 
-> **Your PDFs leave your server.** Every uploaded statement is sent in full to Google. What Google does with it depends on your Gemini plan. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before using real bank statements.
+> [!IMPORTANT]
+> Every uploaded PDF is sent in full to Google. What Google may do with it depends on your Gemini plan. Read [Third-party data transfer](docs/security/index.md#third-party-data-transfer) before you use real bank statements.
 
-## Quick start (local development)
+## Features
+
+### Statements
+
+- PDF upload up to 10 MB, with checks of type, content and size
+- Background processing with a status you can follow
+- Automatic retries after temporary errors, and detection of stuck jobs
+- List, filter and sort statements, and download the original PDF
+- Delete one statement or all of them, including the files
+
+### AI extraction
+
+- Date, counterparty, description, amount, type and category of every transaction
+- 15 categories and 8 transaction types
+- A summary of up to three sentences for each statement
+- English results, whatever language the statement uses
+- Every row is checked before it is stored, and skipped rows are reported
+- Choice of Gemini model
+
+### Transactions
+
+- One list across all statements
+- Text search, and filters by statement and category
+- Sorting by date or amount
+- Paging
+
+### Accounts and security
+
+- Registration with email confirmation, and a new link on request
+- Login with short-lived access tokens and single-use refresh tokens
+- Logout from one session or from all sessions
+- Password reset by email, and configurable password rules
+- Two-factor authentication with an authenticator app and recovery codes
+- Rate limits, and login blocks after repeated failures
+- Strict separation of users
+
+### Privacy
+
+- Export of all personal data as JSON
+- Deletion of the whole account with all statements and files
+- Automatic deletion after a retention period you choose
+- Files stored under random names, available only after login
+
+### Operations
+
+- Audit log of security events and data changes
+- Usage records for API requests and Gemini calls, including tokens
+- Optional monthly upload limit per user
+- Optional admin interface that supports two-factor authentication
+- Health check, plain-text or HTML emails, daily cleanup
+- Included PostgreSQL container or hosted Supabase database
+- Refuses to start in production with missing or unsafe settings
+
+**Not included:** editing single transactions, totals or budgets, detection of duplicates, and reading PDFs without Gemini. The [features page](docs/features/index.md) describes everything in detail.
+
+## Quick start
 
 You need Docker with Docker Compose and a [Gemini API key](https://aistudio.google.com/apikey).
+
+**1. Get the code**
 
 ```bash
 git clone https://github.com/unq0de/statement_ai.git
 cd statement_ai
-cp .env.example .env && chmod 600 .env
+cp .env.example .env
 ```
 
-Set these values in `.env`:
+**2. Set four values in `.env`**
 
 | Variable | Value |
 | --- | --- |
 | `SECRET_KEY` | output of `python3 -c "import secrets; print(secrets.token_urlsafe(50))"` |
-| `DEBUG` | `1` (local development only) |
+| `DEBUG` | `1`, for local use only |
 | `GEMINI_API_KEY` | your key |
 | `POSTGRES_PASSWORD` | any password you choose |
 
+**3. Start it and check it**
+
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
-curl -i http://localhost:8001/api/statements/
+curl http://localhost:8001/health/
 ```
 
-`401 Unauthorized` is the expected answer: the API is running and asks for a login. Continue with [Getting started](docs/getting-started/index.md) to register a user and upload a first statement.
+The answer `{"status": "ok"}` means it is running.
 
-For real users, use `docker-compose.yml` alone with `DEBUG=0` and read [Deployment](docs/deployment/index.md) first.
+**Next:** [create a user and upload your first statement](docs/getting-started/index.md#step-3-create-a-user-and-log-in). For real users, follow the [deployment checklist](docs/deployment/index.md#checklist) instead of this local setup.
 
 ## How it works
 
-```text
-Client ──▶ web (Django, gunicorn) ──▶ PostgreSQL
-             │        │
-             │        └─▶ media volume (PDFs)
-             └─▶ Redis ──▶ worker (Celery) ──▶ Google Gemini
-                   ▲
-                 beat (daily cleanup, stuck jobs)
+```mermaid
+flowchart LR
+    client([Client]) -->|HTTP + JSON| web[web<br/>Django API]
+    web --> db[(PostgreSQL)]
+    web -->|PDF| files[(File volume)]
+    web -->|job| redis[(Redis)]
+    beat[beat<br/>scheduler] -->|daily cleanup| redis
+    redis --> worker[worker<br/>Celery]
+    files -->|PDF| worker
+    worker <-->|PDF / JSON| gemini([Google Gemini])
+    worker -->|transactions| db
 ```
 
-The [Architecture](docs/architecture/index.md) page explains the components, the data model and the workflows.
+The API stores the PDF, queues a job and answers at once. A worker sends the file to Gemini, checks each returned row and saves the result. The client asks for the status until the statement is completed.
+
+## API at a glance
+
+All paths start with `/api`. Registration, login, token refresh and password reset are public; everything else needs an access token.
+
+| Area | Endpoints |
+| --- | --- |
+| [Registration](docs/api-reference/authentication.md#register) | `POST /auth/register/`<br>`POST /auth/register/confirm/`<br>`POST /auth/register/resend-confirmation/` |
+| [Sessions](docs/api-reference/authentication.md#log-in) | `POST /auth/login/`<br>`POST /auth/login/2fa/`<br>`POST /auth/refresh/`<br>`POST /auth/logout/` |
+| [Password reset](docs/api-reference/authentication.md#request-a-password-reset) | `POST /auth/password-reset/`<br>`POST /auth/password-reset/confirm/` |
+| [Two-factor authentication](docs/api-reference/authentication.md#two-factor-status) | `GET /auth/2fa/`<br>`POST /auth/2fa/setup/`<br>`POST /auth/2fa/enable/`<br>`POST /auth/2fa/disable/`<br>`POST /auth/2fa/recovery-codes/` |
+| [Statements](docs/api-reference/statements.md) | `POST /statements/upload/`<br>`GET /statements/`<br>`GET /statements/<id>/`<br>`GET /statements/<id>/status/`<br>`GET /statements/<id>/file/`<br>`GET /statements/analytics/`<br>`DELETE /statements/<id>/`<br>`DELETE /statements/delete-all/` |
+| [Transactions](docs/api-reference/transactions.md) | `GET /transactions/`<br>`GET /transactions/<id>/` |
+| [Account](docs/api-reference/account.md) | `GET /auth/export/`<br>`DELETE /auth/account/` |
+
+`GET /health/` is outside `/api` and needs no login. The [API reference](docs/api-reference/index.md) has requests, responses and errors for every endpoint.
+
+## Documentation
+
+Read it here or on the [documentation website](https://unq0de.github.io/statement_ai/).
+
+| Page | Answers |
+| --- | --- |
+| [Getting started](docs/getting-started/index.md) | How do I process my first statement? |
+| [Features](docs/features/index.md) | What can it do, and what not? |
+| [API reference](docs/api-reference/index.md) | How do I call an endpoint? |
+| [Configuration](docs/configuration/index.md) | Which settings and limits are there? |
+| [Installation](docs/installation/index.md) | How do I choose a database, update, or run it without Docker? |
+| [Deployment](docs/deployment/index.md) | What do I need before real users come? |
+| [Security and privacy](docs/security/index.md) | How is data protected, and what are the limits? |
+| [Architecture](docs/architecture/index.md) | How is it built? |
+| [Development](docs/development/index.md) | How do I change the code and run the tests? |
+| [Troubleshooting](docs/troubleshooting/index.md) | Why does it not work? |
 
 ## Development
 
+With the containers from the quick start running:
+
 ```bash
-python -m venv .venv && . .venv/bin/activate
-pip install --require-hashes -r requirements.txt && pip install ruff
-export POSTGRES_HOST=localhost POSTGRES_USER=... POSTGRES_PASSWORD=...
-python manage.py test
-ruff check .
+docker compose exec web python manage.py test
 ```
 
-The tests need a local PostgreSQL. They never use Supabase, Gemini or a mail server, whatever your environment says. See [Development](docs/development/index.md).
+The tests never contact Gemini, Supabase or a mail server. [Development](docs/development/index.md) covers the setup, the linter and a tour of the code.
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Questions and bug reports: [GitHub issues](https://github.com/unq0de/statement_ai/issues).
+[MIT](LICENSE). Questions and bug reports are welcome as [GitHub issues](https://github.com/unq0de/statement_ai/issues).
