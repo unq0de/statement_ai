@@ -13,11 +13,11 @@ Statement AI is a single Django application with a Celery worker beside it. This
 | Component | Role |
 | --- | --- |
 | `web` | Django and Django REST Framework. Serves `/api/` and `/admin/`, validates input, authenticates JWTs, stores files and rows, and queues processing jobs. |
-| `worker` | A Celery worker that runs `process_statement_task`. It calls Gemini and writes the results. Two worker processes by default. |
+| `worker` | A Celery worker. It calls Gemini, stores the results, sends emails and runs the scheduled jobs. Two worker processes by default. |
 | `redis` | Message broker for Celery (database `0`) and Django cache (database `1`). The cache holds rate-limit and failed-login counters. |
 | `db` or Supabase | PostgreSQL. Stores users, statements, transactions, usage records, audit events and 2FA data. |
-| `cron` | The same image as `web`. Runs `manage.py delete_expired_data` every day at 03:00 UTC. |
-| `media_data` volume | Uploaded PDFs under `statements/YYYY/MM/`. Shared by `web`, `worker` and `cron`. |
+| `beat` | The same image as `web`. Celery beat starts the scheduled jobs: the cleanup every day at 03:00 UTC and the search for stuck statements every ten minutes. The worker runs them. |
+| `media_data` volume | Uploaded PDFs under `statements/YYYY/MM/`. Shared by `web` and `worker`. |
 | Google Gemini | Receives the PDF and returns structured JSON. |
 
 ```text
@@ -38,7 +38,7 @@ Statement AI is a single Django application with a Celery worker beside it. This
                           |              v   |                        |
                           |         Google Gemini API                 |
                           |                                           |
-                          |  cron (delete_expired_data) --------------+
+                          |  beat --(scheduled jobs)--> Redis        |
                           +----------------------------------------------+
 ```
 
@@ -46,10 +46,11 @@ The Django project is `statement_ai/`. All application code is in one app, `stat
 
 ## Request pipeline
 
-Every request under `/api/` passes two custom middlewares before it reaches a view:
+Requests pass three custom middlewares before they reach a view:
 
-1. `APIUsageTrackingMiddleware` stores one `APIUsageRecord` per request unless tracking is disabled.
-2. `APIRateLimitMiddleware` applies the global limit and the per-endpoint limit, and answers `429` before any view code runs.
+1. `RequestSizeLimitMiddleware` rejects oversized bodies with `413` before they are read.
+2. `APIUsageTrackingMiddleware` stores one `APIUsageRecord` per request under `/api/` unless tracking is disabled or the request was rate-limited.
+3. `APIRateLimitMiddleware` applies the global limit and the per-endpoint limit, and answers `429` before any view code runs. It also covers the admin login.
 
 Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT that also compares the token's `auth_version` with the user's current value. Every view requires authentication by default, and the public endpoints opt out explicitly. A project-wide exception handler in `statements/exceptions.py` shapes error responses; see the [API reference]({{ '/api-reference/#errors' | relative_url }}).
 
@@ -57,31 +58,32 @@ Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT 
 
 | Model | Purpose |
 | --- | --- |
-| `BankStatement` | One uploaded PDF: owner, file, `uploaded_at`, `processing_status`, `processing_error`, `is_processed`, `ai_evaluation`. |
+| `BankStatement` | One uploaded PDF: owner, file, `uploaded_at`, `processing_status`, `processing_error`, `processing_started_at`, `is_processed`, `skipped_transactions`, `ai_evaluation`. Deleting a row deletes the file through a signal. |
+| `MonthlyUploadCount` | Accepted uploads per user and month. Independent of whether the statements still exist. |
 | `Transaction` | One extracted transaction, belonging to a statement and deleted with it. |
 | `APIUsageRecord` | One row per API request: route, method, status code, duration, request size. |
 | `GeminiUsageRecord` | One row per Gemini call: model, success or failure, token counts, duration, error class. |
 | `AuditEvent` | Security and data-change events with actor, target, outcome and details. |
-| `UserSecuritySettings` | Per-user 2FA flag, encrypted TOTP secrets, last used TOTP counter and `auth_version`. |
+| `UserSecuritySettings` | Per-user email confirmation state, 2FA flag, encrypted TOTP secrets, last used TOTP counter and `auth_version`. |
 | `TwoFactorRecoveryCode` | Hashed recovery codes with a used timestamp. |
 | `TwoFactorLoginChallenge` | Hashed one-time login challenges with expiry and a failed-attempt counter. |
 
-Migrations are in `statements/migrations/`, `0001` to `0007` at the time of writing. Usage records and audit events keep their rows when a user is deleted; the user reference is set to null.
+Migrations are in `statements/migrations/`. Refresh-token revocation uses the tables of SimpleJWT's `token_blacklist` app; the tokens themselves are not stored. Migration `0009` adds a unique index, so one email address can belong to only one active account. Usage records and audit events keep their rows when a user is deleted; the user reference is set to null.
 
-Two details about `Transaction`: `transaction_type` has Django `choices`, but those are not enforced by the database, and `category` is a plain text field (maximum 60 characters, default `Uncategorized`). Both lists live in the Gemini prompt.
+Two details about `Transaction`: `transaction_type` has Django `choices`, but those are not enforced by the database, and `category` is a plain text field (maximum 60 characters, default `Uncategorized`). `services.py` enforces both lists before anything is stored.
 
 ## Technology
 
 | Layer | Technology |
 | --- | --- |
-| Framework | Django 4.2, Django REST Framework |
+| Framework | Django 5.2 LTS, Django REST Framework |
 | Authentication | `djangorestframework-simplejwt`, `pyotp`, `cryptography` (Fernet) |
-| Background jobs | Celery 5.4 with Redis |
+| Background jobs | Celery 5 with Redis |
 | Cache | `django-redis`, with an in-process fallback in development |
 | Database | PostgreSQL 15 through `psycopg2-binary` |
 | AI | Google Gemini through the `google-genai` SDK |
 | Cross-origin requests | `django-cors-headers` |
-| Runtime | Python 3.11, Docker, Docker Compose |
+| Runtime | Python 3.13, Docker, Docker Compose |
 
 ## Core workflows
 
@@ -126,12 +128,12 @@ Client            web                Redis        worker            Gemini      
 
 Step by step:
 
-1. **Validation.** The API checks content type, file signature and size. If `GEMINI_MONTHLY_LIMIT_PER_USER` is set, it counts the user's statements this month while holding a row lock on the user, so concurrent uploads cannot slip past the cap.
+1. **Validation.** The API checks content type, file signature and size. If `GEMINI_MONTHLY_LIMIT_PER_USER` is set, it checks the monthly counter while holding a row lock on the user, so concurrent uploads cannot slip past the cap.
 2. **Storage and queueing.** The file is saved, a `BankStatement` row is created as `pending`, and the Celery task is queued only after the database transaction commits. If queueing fails, the statement is marked `failed` and the client gets a `503`.
-3. **Extraction.** The worker sets the status to `processing`, reads the PDF and sends the raw bytes to Gemini with the prompt. There is no local PDF parsing or OCR.
-4. **Parsing and storage.** Any Markdown code fence around the reply is removed and the text is parsed as JSON. In one database transaction, the statement's existing transactions are deleted and the new ones are inserted, and the evaluation is saved.
+3. **Extraction.** The worker sets the status to `processing`, reads the PDF and sends the raw bytes to Gemini with a fixed instruction and a JSON schema. There is no local PDF parsing or OCR. The request has a timeout, and the task has a hard time limit.
+4. **Parsing and storage.** The reply is parsed as JSON and each row is validated on its own; unusable rows are skipped and counted. In one database transaction, the statement's existing transactions are deleted and the new ones are inserted, and the evaluation is saved.
 5. **Completion.** The status becomes `completed`.
-6. **Failure.** Any exception (Gemini error, invalid JSON, database error) triggers a retry with exponential backoff and jitter, up to three times. After the last retry the status becomes `failed` with a generic message. A job for a statement that is already `completed` exits immediately. Every Gemini call, successful or not, is recorded in `GeminiUsageRecord` when tracking is on, so a statement that needed retries has several records.
+6. **Failure.** Temporary errors (timeouts, Gemini overload, lost connections) trigger up to three retries with exponential backoff and jitter. Any other error, or the last failed retry, sets the status to `failed` with a generic message. A job for a statement that is already `completed` exits immediately. Every Gemini call, successful or not, is recorded in `GeminiUsageRecord` when tracking is on, so a statement that needed retries has several records.
 
 Jobs are acknowledged late and rejected on worker loss, so a job whose worker dies is redelivered.
 

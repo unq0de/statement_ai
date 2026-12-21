@@ -6,22 +6,22 @@ permalink: /deployment/
 
 # Deployment
 
-The repository ships a Docker Compose setup. It works well for local development; for production it needs some changes, which this page lists. Variable names are explained on the [Configuration]({{ '/configuration/' | relative_url }}) page.
+`docker-compose.yml` has safe defaults for production. `docker-compose.dev.yml` adds what is convenient, but unsafe, for local development. This page lists what you still have to provide. Variable names are explained on the [Configuration]({{ '/configuration/' | relative_url }}) page.
 
 ## Compose services
 
 | Service | Image and command | Purpose |
 | --- | --- | --- |
-| `web` | built from the `Dockerfile`, gunicorn serving `statement_ai.wsgi:application` on port `8001` | API and admin, published on host port `8001`. A health check polls `GET /health/` every 30 seconds. |
-| `migrate` | same image, `python manage.py migrate --noinput` | One-off. `web`, `worker` and `cron` wait for it to complete successfully. |
-| `worker` | same image, `celery -A statement_ai worker --loglevel=INFO --concurrency=2`, user `nobody` | Processes statements. |
-| `cron` | same image, `sh /app/cron/entrypoint.sh` | Daily retention cleanup. |
+| `web` | built from the `Dockerfile`, gunicorn serving `statement_ai.wsgi:application` on port `8001` | API and admin, published on `127.0.0.1:8001`. A health check polls `GET /health/` every 30 seconds. |
+| `migrate` | same image, `python manage.py migrate --noinput` | One-off. `web`, `worker` and `beat` wait for it to complete successfully. |
+| `worker` | same image, `celery -A statement_ai worker --loglevel=INFO --concurrency=2` | Processes statements, sends emails, runs scheduled jobs. |
+| `beat` | same image, `celery -A statement_ai beat` | Starts scheduled jobs. Run exactly one. |
 | `redis` | `redis:7-alpine` with AOF persistence, a 256 MB limit and `noeviction` | Celery broker and cache. |
-| `db` | `postgres:15-alpine`, port `5432` published | Local PostgreSQL with a health check. |
+| `db` | `postgres:15-alpine` | Local PostgreSQL. Only with `COMPOSE_PROFILES=local-db`. |
 
 Volumes: `postgres_data` for the database, `media_data` for uploaded PDFs (mounted at `/app/media`), and `redis_data`.
 
-The `cron` container writes its environment to `/etc/environment`, installs `cron/statement-ai-cron` into `/etc/cron.d/`, and runs cron in the foreground. The job calls `python manage.py delete_expired_data` at 03:00 container time (UTC) and sends the output to the container log. Change the schedule by editing `cron/statement-ai-cron` and running `docker compose up -d --build cron`.
+All application containers run as an unprivileged user without Linux capabilities. The image contains only the application; `.dockerignore` keeps `.env` and the git history out.
 
 ## Local development versus production
 
@@ -29,25 +29,26 @@ The `cron` container writes its environment to `/etc/environment`, installs `cro
 | --- | --- | --- |
 | `DEBUG` | `1` | `0` |
 | Hosts and CORS | Everything allowed | `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` required |
-| Email | Console backend | SMTP required, with TLS or SSL |
+| Email | Printed to the worker log | SMTP required, with TLS or SSL |
 | Link URLs | Default to `localhost:3000` | Absolute HTTPS URLs required |
 | Redis cache | Optional, in-process fallback | `REDIS_URL` required |
-| `/media/` | Served by Django | Not served; use the download endpoint |
-| Secrets | Placeholders are fine | Strong `SECRET_KEY`, stable `TWO_FACTOR_ENCRYPTION_KEY` |
+| HTTPS | Not enforced | Redirect, HSTS and secure cookies |
+| Admin | On | Off unless `ADMIN_ENABLED=1` |
+| Secrets | Your own `SECRET_KEY` | Strong `SECRET_KEY`, stable `TWO_FACTOR_ENCRYPTION_KEY` |
 
 With `DEBUG=0` the application refuses to start unless the required settings are present; the list is on the Configuration page under [Production checks]({{ '/configuration/#production-checks' | relative_url }}).
 
 ## Before exposing the stack to real users
 
-All of these follow from the files in this repository:
-
-- **Put a TLS-terminating reverse proxy in front.** `web` runs gunicorn, which is a production WSGI server but should not face the internet directly. Set `NUM_PROXIES` to match; otherwise rate limits see the proxy's IP address.
-- **Do not publish PostgreSQL.** `docker-compose.yml` maps `5432:5432`. Remove that mapping or bind it to a private interface, and change `POSTGRES_PASSWORD`.
-- **Think about the bind mount.** The source tree is mounted into the containers (`.:/app`). A production setup will probably prefer image-only containers.
+- **Put a TLS-terminating reverse proxy in front.** `web` runs gunicorn, which is a production WSGI server but should not face the internet directly. Set `NUM_PROXIES` to the exact number of proxies, and make the proxy overwrite `X-Forwarded-For` and `X-Forwarded-Proto`. Otherwise rate limits see the proxy's IP address and requests end in a redirect loop. If your proxy runs in another container, connect both through a Docker network instead of the published port.
+- **Never use `docker-compose.dev.yml`.** It mounts the source tree and publishes PostgreSQL.
+- **Protect the admin.** Leave it off, or enable 2FA for every admin account and restrict `/admin/` in the proxy.
+- **Use separate keys.** Set `TWO_FACTOR_ENCRYPTION_KEY` and `RECOVERY_CODE_KEY`, so `SECRET_KEY` can be changed after an incident.
+- **Close Supabase's Data API** if you use Supabase. See [Security]({{ '/security/#supabase' | relative_url }}).
 - **Back up your data.** The `postgres_data` volume lives on the Docker host. Use a managed or backed-up database, and back up `media_data` as well. Make sure your web server does not expose the media directory.
 - **Set the retention period on purpose.** `DATA_RETENTION_DAYS` decides how long statements survive.
 - **Review the Gemini data transfer.** Every uploaded PDF goes to Google. See [Security]({{ '/security/#third-party-data-transfer' | relative_url }}).
-- **Keep the worker running.** Without it, uploads stay `pending` forever.
+- **Keep the worker and beat running.** Without the worker no email is sent and uploads stay `pending`. Without beat nothing is deleted when its retention period ends.
 
 ## Hosted database
 

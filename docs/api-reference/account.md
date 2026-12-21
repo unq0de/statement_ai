@@ -34,19 +34,22 @@ curl http://localhost:8001/api/auth/export/ \
   "statements": [
     {
       "id": 1,
-      "file": "/media/statements/2026/11/file.pdf",
       "uploaded_at": "2026-11-03T12:30:00Z",
       "processing_status": "completed",
       "is_processed": true,
+      "skipped_transactions": 0,
       "ai_evaluation": "You had a stable month...",
       "transactions": [],
       "file_download_url": "/api/statements/1/file/"
     }
-  ]
+  ],
+  "audit_events": [],
+  "api_usage": [],
+  "gemini_usage": []
 }
 ```
 
-The export covers profile data and statements. It does not include usage records, audit events or two-factor data. The `file` value is a relative media path and is only reachable when `DEBUG=1`; use `file_download_url` instead.
+The export covers the profile, statements, audit events and usage records. It does not include password hashes or two-factor secrets. Limited to 5 exports per hour.
 
 ## Delete the account
 
@@ -59,6 +62,7 @@ Content-Type: application/json
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `password` | string | Yes | The current account password. |
+| `code` | string | With 2FA | A current TOTP code or an unused recovery code. Required when two-factor authentication is enabled. |
 
 ```bash
 curl -X DELETE http://localhost:8001/api/auth/account/ \
@@ -73,9 +77,9 @@ curl -X DELETE http://localhost:8001/api/auth/account/ \
 { "message": "Your account and all associated data were permanently deleted." }
 ```
 
-`400` with `{"error": "Incorrect password."}` if the password is wrong.
+`400` with `{"error": "Incorrect password."}` if the password is wrong, or `{"error": "A valid two-factor or recovery code is required."}`. Limited to 5 attempts per hour.
 
-This deletes the user, all statements, all transactions and the stored PDF files, and it cannot be undone. Audit events about the deletion are kept, with their actor reference set to null. Deleting an account does not require a 2FA code.
+This deletes the user, all statements, all transactions and the stored PDF files, and it cannot be undone. Audit events about the deletion are kept, with their actor reference set to null.
 
 ## Related pages
 

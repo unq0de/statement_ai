@@ -38,7 +38,9 @@ curl -X POST http://localhost:8001/api/auth/register/ \
 }
 ```
 
-Errors: `400` with field errors for a taken username, a rejected password or a missing field, and `429` after five registrations per hour from one IP address.
+Errors: `400` with field errors for a taken username, a rejected password or a missing field, and `429` after five registrations per hour from one IP address or three confirmation emails per hour to one address.
+
+If the address already belongs to an active account, the response is the same but no email is sent.
 
 ```json
 { "password": ["This password is too common."] }
@@ -70,7 +72,7 @@ Content-Type: application/json
 { "message": "Your email address has been confirmed. You can now log in." }
 ```
 
-`400` for an invalid, expired or already used link. The body is either `{"token": ["This email confirmation link is invalid or expired."]}` or `{"error": "This email confirmation link is invalid or expired."}`. Links are valid for `PASSWORD_RESET_TIMEOUT` seconds (one hour by default).
+`400` for an invalid, expired or already used link, and when another active account already uses the address. The body is either `{"token": ["This email confirmation link is invalid or expired."]}` or `{"error": "This email confirmation link is invalid or expired."}`. Links are valid for `PASSWORD_RESET_TIMEOUT` seconds (one hour by default).
 
 ## Resend the confirmation email
 
@@ -79,7 +81,7 @@ POST /api/auth/register/resend-confirmation/
 Content-Type: application/json
 ```
 
-Body: `{"email": "alice@example.com"}`. Always returns `200 OK` with `{"message": "If an unconfirmed account uses that email, a confirmation email has been sent."}`, whether or not a matching inactive account exists. Limited to 3 emails per hour per address and 10 requests per hour per IP address.
+Body: `{"email": "alice@example.com"}`. Always returns `200 OK` with `{"message": "If an unconfirmed account uses that email, a confirmation email has been sent."}`, whether or not a matching unconfirmed account exists. Accounts disabled by an administrator get no email. Limited to 3 emails per hour per address and 10 requests per hour per IP address.
 
 ## Log in
 
@@ -115,7 +117,7 @@ If the account has two-factor authentication enabled, no tokens are issued. The 
 | --- | --- |
 | `401` | Wrong credentials, or the account has not been confirmed yet. |
 | `401` | The password is correct but no longer meets the current policy. The message tells the user to request a password reset. This does not count as a failed attempt. |
-| `429` | The login rate limit, or the failed-attempt cooldown (5 failures per IP address and username, then 15 minutes). A successful login resets the counter. |
+| `429` | The login rate limit, or the failed-attempt cooldown (5 failures per IP address and username, then 15 minutes; or 30 failures per username from all addresses within an hour). A successful login resets the first counter. |
 
 ## Complete a 2FA login
 
@@ -138,7 +140,7 @@ Send exactly one of `code` or `recovery_code`; sending both or neither returns `
 
 `200 OK` returns `{"refresh": "...", "access": "..."}`.
 
-`401` with `{"error": "Invalid or expired two-factor challenge."}` covers an unknown, expired, used or exhausted challenge as well as a wrong code. After `TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS` wrong codes the challenge is burned and the user must log in again. `404` if `TWO_FACTOR_ENABLED=0`.
+`401` with `{"error": "Invalid or expired two-factor challenge."}` covers an unknown, expired, used or exhausted challenge as well as a wrong code. After `TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS` wrong codes the challenge is burned and the user must log in again. `404` if `TWO_FACTOR_ENABLED=0`. `429` after 10 wrong codes for one account within an hour.
 
 ## Refresh a token
 
@@ -151,7 +153,24 @@ Content-Type: application/json
 { "refresh": "<refresh_token>" }
 ```
 
-`200 OK` returns `{"access": "<new_access_token>"}`. The refresh token is not rotated. `401` if the token is expired or malformed, belongs to an inactive or deleted user, was issued before a password change, or predates a 2FA enable or disable.
+`200 OK` returns `{"access": "<new_access_token>", "refresh": "<new_refresh_token>"}`. Each refresh token works once. `401` if the token was already used or logged out, is expired or malformed, belongs to an inactive or deleted user, was issued before a password change, or predates a 2FA enable or disable.
+
+## Log out
+
+```http
+POST /api/auth/logout/
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+Send exactly one of these bodies:
+
+| Body | Effect |
+| --- | --- |
+| `{"refresh": "<refresh_token>"}` | Ends this session. The access token itself stays valid until it expires (at most 15 minutes), so the client should delete it. |
+| `{"all": true}` | Ends every session of the account immediately, including access tokens. |
+
+`200 OK`: `{"message": "You have been logged out."}`. `400` if the refresh token is invalid or belongs to someone else.
 
 ## Request a password reset
 
@@ -162,7 +181,7 @@ Content-Type: application/json
 
 Body: `{"email": "alice@example.com"}`. Always returns `200 OK` with `{"message": "If an active account uses that email, reset instructions have been sent."}`.
 
-An email is sent only if exactly one active account uses the address. It contains a link to `PASSWORD_RESET_URL` with `uid` and `token` in the URL fragment. The client should read them and remove the fragment from the address bar before loading third-party resources. If `PASSWORD_RESET_URL` is empty, the email contains the `uid` and `token` values directly. Limits: 5 requests per hour per IP address and 3 emails per hour per address.
+An email is sent only if an active account uses the address. It contains a link to `PASSWORD_RESET_URL` with `uid` and `token` in the URL fragment. The client should read them and remove the fragment from the address bar before loading third-party resources. If `PASSWORD_RESET_URL` is empty, the email contains the `uid` and `token` values directly. Limits: 5 requests per hour per IP address and 3 emails per hour per address.
 
 ## Confirm a password reset
 

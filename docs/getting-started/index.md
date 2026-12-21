@@ -33,16 +33,17 @@ cp .env.example .env
 
 Open `.env` and set:
 
-- `SECRET_KEY`: any long random string
+- `SECRET_KEY`: a long random string, for example from `python3 -c "import secrets; print(secrets.token_urlsafe(50))"`
+- `DEBUG`: `1`, for local work only. Emails are then printed to the log instead of being sent.
 - `GEMINI_API_KEY`: your Gemini key
-- `DATA_RETENTION_DAYS`: change it from `1` to something like `365`. The cleanup job runs every night and deletes statements older than this many days, so with `1` your uploads would disappear the next day.
+- `POSTGRES_PASSWORD`: any password for the local database
 
-Keep `DEBUG=1` for local work. In this mode emails are printed to the log instead of being sent, and no SMTP server is needed. The other variables are described on the [Configuration]({{ '/configuration/' | relative_url }}) page.
+The other variables are described on the [Configuration]({{ '/configuration/' | relative_url }}) page.
 
 ## Step 2: Start the stack
 
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
 This starts:
@@ -51,10 +52,10 @@ This starts:
 - `worker`: the Celery worker that processes statements
 - `redis`: the Celery broker and the cache used for rate limits
 - `db`: a local PostgreSQL database
-- `cron`: the nightly retention cleanup
+- `beat`: starts the scheduled jobs, such as the nightly cleanup
 - `migrate`: a one-off service that applies database migrations first
 
-If a migration fails, `web`, `worker` and `cron` do not start. Use `sudo` in front of `docker` if your setup needs it.
+If a migration fails, `web`, `worker` and `beat` do not start. Use `sudo` in front of `docker` if your setup needs it.
 
 ## Step 3: Check that the API is up
 
@@ -63,7 +64,7 @@ docker compose ps
 curl -i http://localhost:8001/api/statements/
 ```
 
-`migrate` should show as exited with code 0 and the other services as running. The `curl` call should return `401 Unauthorized`. That confirms the API is running and enforcing authentication. There is no API root page or health endpoint, so opening `/api/` in a browser gives a 404.
+`migrate` should show as exited with code 0 and the other services as running. The `curl` call should return `401 Unauthorized`. That confirms the API is running and enforcing authentication. There is no API root page, so opening `/api/` in a browser gives a 404. `/health/` answers `{"status": "ok"}`.
 
 ## Step 4: Optional admin account
 
@@ -83,10 +84,10 @@ curl -X POST http://localhost:8001/api/auth/register/ \
 
 The account is created inactive and cannot log in yet. Passwords must be at least 12 characters, must not be too common or too similar to the username or email, must not be all digits, and must contain at least one punctuation mark or symbol.
 
-Because `DEBUG=1`, the confirmation email appears in the web logs:
+Because `DEBUG=1`, the confirmation email appears in the worker log:
 
 ```bash
-docker compose logs web | tail -n 40
+docker compose logs worker | tail -n 40
 ```
 
 The link looks like `http://localhost:3000/confirm-email/#uid=MQ&token=...`. Nothing needs to listen on port 3000. Copy the `uid` and `token` values from the part after `#` and send them to the confirm endpoint:
@@ -107,7 +108,7 @@ curl -X POST http://localhost:8001/api/auth/login/ \
   -d '{"username":"alice","password":"StrongPass123!"}'
 ```
 
-The response contains an `access` token, valid for 60 minutes, and a `refresh` token, valid for one day. Send the access token on every later request as `Authorization: Bearer <access_token>`.
+The response contains an `access` token, valid for 15 minutes, and a `refresh` token, valid for one day and for a single use. Send the access token on every later request as `Authorization: Bearer <access_token>`.
 
 ## Step 7: Upload a statement
 

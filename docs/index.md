@@ -10,9 +10,8 @@ title: Statement AI
 A REST API that reads bank statement PDFs with Google Gemini, stores every transaction with a category, and writes a short summary of each statement.
 
 <p>
-  <img src="https://img.shields.io/badge/python-3.11-blue?logo=python&logoColor=white" alt="Python" />
-  <img src="https://img.shields.io/badge/django-4.2-092E20?logo=django&logoColor=white" alt="Django" />
-  <img src="https://img.shields.io/badge/drf-3.14-red?logo=django&logoColor=white" alt="DRF" />
+  <img src="https://img.shields.io/badge/python-3.13-blue?logo=python&logoColor=white" alt="Python" />
+  <img src="https://img.shields.io/badge/django-5.2%20LTS-092E20?logo=django&logoColor=white" alt="Django" />
   <img src="https://img.shields.io/badge/queue-celery%20%2B%20redis-37814A?logo=celery&logoColor=white" alt="Celery and Redis" />
   <img src="https://img.shields.io/badge/postgres-15-336791?logo=postgresql&logoColor=white" alt="PostgreSQL" />
   <img src="https://img.shields.io/badge/gemini-ai-8E75B2?logo=googlegemini&logoColor=white" alt="Google Gemini" />
@@ -80,13 +79,13 @@ cd statement_ai
 cp .env.example .env
 ```
 
-Set `SECRET_KEY` and `GEMINI_API_KEY` in `.env`. Also change `DATA_RETENTION_DAYS`: the example file sets it to `1`, which makes the daily cleanup job delete every statement older than a day.
+Set `SECRET_KEY`, `GEMINI_API_KEY` and `POSTGRES_PASSWORD` in `.env`, and `DEBUG=1` for local development.
 
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
-The one-off `migrate` service applies the database schema before the API, worker and cron services start. The API is then available at:
+The one-off `migrate` service applies the database schema before the API, worker and beat services start. The API is then available at:
 
 ```text
 http://localhost:8001/api/
@@ -101,13 +100,15 @@ statement_ai/
 ├── statement_ai/         # Django project: settings, URL config, Celery app
 ├── statements/           # The application: models, views, serializers, tasks, tests
 ├── templates/emails/     # Confirmation and password-reset email templates
-├── cron/                 # Entrypoint and crontab for the retention cleanup
+├── docker/               # Container health check
 ├── tools/                # Script that generates synthetic test PDFs
 ├── docs/                 # This documentation (GitHub Pages)
 ├── Dockerfile            # Application image
-├── docker-compose.yml    # web, migrate, worker, cron, redis and db services
+├── docker-compose.yml    # web, migrate, worker, beat, redis and db services
+├── docker-compose.dev.yml # Additions for local development
 ├── manage.py             # Django entry point
-├── requirements.txt      # Python requirements
+├── requirements.in       # Direct dependencies
+├── requirements.txt      # Locked dependencies with hashes
 ├── .env.example          # Environment template
 └── README.MD             # Project overview
 ```

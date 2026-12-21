@@ -32,16 +32,16 @@ Authorization: Bearer <access_token>
 
 | Token | Lifetime |
 | --- | --- |
-| Access token | 60 minutes |
-| Refresh token | 1 day |
+| Access token | 15 minutes |
+| Refresh token | 1 day, single use |
 
-When the access token expires, call `POST /api/auth/refresh/`. Tokens stop working earlier if the user changes or resets the password, or enables or disables two-factor authentication. A request without a valid token to a protected endpoint returns `401 Unauthorized`.
+When the access token expires, call `POST /api/auth/refresh/`. It returns a new access token **and a new refresh token**; the old refresh token stops working, so store both. Tokens stop working earlier if the user logs out everywhere, changes or resets the password, or enables or disables two-factor authentication. A request without a valid token to a protected endpoint returns `401 Unauthorized`.
 
 ## Conventions
 
 **Ownership.** Statements and transactions are always filtered to the authenticated user. Requesting another user's resource returns `404`, exactly like a missing one.
 
-**Pagination.** There is none. List endpoints return a plain JSON array with everything that matches.
+**Pagination.** `GET /api/statements/` and `GET /api/transactions/` return pages: `{"count": 120, "next": "<url>", "previous": null, "results": [...]}`. A page has 50 entries. Use `page` to move and `page_size` (at most 200) to change the size.
 
 **Amounts.** `amount` is a decimal serialized as a string with two decimal places, for example `"-65.40"`.
 
@@ -59,7 +59,7 @@ Errors have several shapes, depending on where they originate:
 | Serializer validation | field name mapped to a list of messages | `{"password": ["This password is too common."]}` |
 | Unexpected exceptions | `{"error": "An unexpected server error occurred."}` with status `500` | |
 
-A project-wide exception handler (`statements/exceptions.py`) converts DRF throttling errors to the `{"error": ...}` shape, and turns an unhandled "object does not exist" error, for example a token for a deleted user, into `401` with `{"error": "Invalid or expired token."}`. Any other unhandled exception is logged with its traceback and returned as the generic `500` message, without internal details.
+A project-wide exception handler (`statements/exceptions.py`) converts DRF throttling errors to the `{"error": ...}` shape. Any unhandled exception is logged with its traceback and returned as the generic `500` message, without internal details.
 
 ## Status codes
 
@@ -73,6 +73,7 @@ A project-wide exception handler (`statements/exceptions.py`) converts DRF throt
 | `404` | Not found, not yours, or the feature is unavailable (2FA turned off) |
 | `405` | Method not allowed on this route |
 | `409` | Conflict: 2FA is already enabled |
+| `413` | The request body is too large (11 MB for uploads, 1 MB for everything else) |
 | `429` | A rate limit or the monthly processing limit was reached. The response has a `Retry-After` header. |
 | `500` | Unexpected server error |
 | `503` | An upload could not be stored or queued; or `/health/` found an unreachable dependency |
@@ -90,7 +91,8 @@ Requests over a limit receive `429 Too Many Requests`, an `error` field and a `R
 | `POST` | `/api/auth/register/resend-confirmation/` | No | Resend the confirmation email |
 | `POST` | `/api/auth/login/` | No | Log in and receive tokens, or a 2FA challenge |
 | `POST` | `/api/auth/login/2fa/` | No | Complete a 2FA login with a TOTP or recovery code |
-| `POST` | `/api/auth/refresh/` | No | Get a new access token from a refresh token |
+| `POST` | `/api/auth/refresh/` | No | Exchange a refresh token for a new token pair |
+| `POST` | `/api/auth/logout/` | Yes | End this session or all sessions |
 | `POST` | `/api/auth/password-reset/` | No | Request a password reset email |
 | `POST` | `/api/auth/password-reset/confirm/` | No | Set a new password with a reset token |
 | `GET` | `/api/auth/2fa/` | Yes | Check 2FA status |
@@ -101,17 +103,16 @@ Requests over a limit receive `429 Too Many Requests`, an `error` field and a `R
 | `GET` | `/api/auth/export/` | Yes | Export personal data as JSON |
 | `DELETE` | `/api/auth/account/` | Yes | Delete the account and all its data |
 | `POST` | `/api/statements/upload/` | Yes | Upload a PDF and queue it for processing |
-| `GET` | `/api/statements/` | Yes | List statements with their transactions |
-| `GET` | `/api/statements/<id>/` | Yes | Retrieve one statement |
+| `GET` | `/api/statements/` | Yes | List statements |
+| `GET` | `/api/statements/<id>/` | Yes | Retrieve one statement with its transactions |
 | `GET` | `/api/statements/<id>/status/` | Yes | Check processing status |
 | `GET` | `/api/statements/<id>/file/` | Yes | Download the original PDF |
 | `DELETE` | `/api/statements/<id>/` | Yes | Delete one statement |
 | `DELETE` | `/api/statements/delete-all/` | Yes | Delete all of the user's statements |
 | `GET` | `/api/statements/analytics/` | Yes | AI evaluations of processed statements |
-| `GET` | `/api/analytics/` | Yes | Alias of the analytics endpoint |
 | `GET` | `/api/transactions/` | Yes | List, filter and search transactions |
 | `GET` | `/api/transactions/<id>/` | Yes | Retrieve one transaction |
-| `GET` | `/health/` | No | Health probe for the database and cache. Outside `/api/`, so no authentication, rate limits or usage tracking. `200` when healthy, `503` otherwise |
+| `GET` | `/health/` | No | Health probe for the database and cache. Outside `/api/`, so no authentication, rate limits or usage tracking. `200` with `{"status": "ok"}` when healthy, `503` otherwise |
 
 ## Related pages
 
