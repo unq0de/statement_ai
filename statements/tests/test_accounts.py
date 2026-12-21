@@ -94,6 +94,16 @@ class RegistrationSecurityTests(AccountTestCase):
         self.assertEqual(self.post('/api/auth/register/confirm/', values).status_code, 400)
         self.assertFalse(User.objects.get(username='carol').is_active)
 
+    def test_manually_activated_then_disabled_user_cannot_reactivate(self):
+        self.register()
+        values = self.link_values(mail.outbox[0])
+        user = User.objects.get(username='carol')
+        for active in (True, False):
+            user.is_active = active
+            user.save()
+
+        self.assertEqual(self.post('/api/auth/register/confirm/', values).status_code, 400)
+
     def test_confirmation_link_cannot_reset_password(self):
         self.register()
         values = self.link_values(mail.outbox[0])

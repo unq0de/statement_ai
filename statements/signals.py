@@ -1,12 +1,13 @@
 import logging
 from functools import partial
 
+from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models.signals import post_delete, pre_save
+from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
-from .models import BankStatement
+from .models import BankStatement, UserSecuritySettings
 
 logger = logging.getLogger(__name__)
 
@@ -34,3 +35,16 @@ def drop_raw_refresh_token(sender, instance, **kwargs):
     would let anyone who can read the table log in as every active user.
     """
     instance.token = ''
+
+
+@receiver(post_save, sender=User)
+def end_email_confirmation(sender, instance, created, **kwargs):
+    """An account that was active once can only be disabled deliberately.
+
+    Covers accounts activated by an administrator, who bypasses the
+    confirmation view.
+    """
+    if instance.is_active and not created:
+        UserSecuritySettings.objects.filter(user=instance, email_confirmation_pending=True).update(
+            email_confirmation_pending=False
+        )

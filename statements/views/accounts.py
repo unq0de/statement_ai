@@ -156,14 +156,16 @@ class RegistrationConfirmView(generics.GenericAPIView):
 
     @staticmethod
     def _activate(user):
-        """False if another active account already owns the address."""
+        """False if another active account already owns the address.
+
+        A signal ends the confirmation phase when the user becomes active.
+        """
         user.is_active = True
         try:
             with transaction.atomic():
                 user.save(update_fields=['is_active'])
         except IntegrityError:
             return False
-        UserSecuritySettings.objects.filter(user=user).update(email_confirmation_pending=False)
         return True
 
 
