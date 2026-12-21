@@ -1067,7 +1067,7 @@ class StatementApiTests(TestCase):
         transactions = Transaction.objects.filter(statement=statement)
         self.assertEqual(transactions.count(), 1)
         tx = transactions.first()
-        self.assertEqual(tx.date, '2024-01-15')
+        self.assertEqual(tx.date.isoformat(), '2024-01-15')
         self.assertEqual(float(tx.amount), 50.00)
         self.assertEqual(tx.payee_payer, 'Store')
 

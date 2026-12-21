@@ -8,7 +8,6 @@ without using any real personal or financial information.
 from __future__ import annotations
 
 from pathlib import Path
-import os
 
 
 ROOT = Path(__file__).resolve().parent.parent

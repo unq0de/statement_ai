@@ -5,7 +5,7 @@ import time
 from django.conf import settings
 from django.db import transaction as db_transaction
 
-from .models import BankStatement, GeminiUsageRecord, Transaction
+from .models import GeminiUsageRecord, Transaction
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +179,7 @@ def process_pdf_statement_with_gemini(statement_instance):
     data = json.loads(response_text.strip())
 
     transactions_data = data.get("transactions", [])
-    
+
     # Validate transaction data for financial accuracy
     validated_transactions = []
     for i, tx in enumerate(transactions_data):
@@ -196,7 +196,7 @@ def process_pdf_statement_with_gemini(statement_instance):
                 i, statement_instance.pk
             )
             continue
-        
+
         # Validate types and format
         try:
             # Ensure amount can be converted to Decimal
@@ -207,7 +207,7 @@ def process_pdf_statement_with_gemini(statement_instance):
                 i, statement_instance.pk, tx.get("amount")
             )
             continue
-        
+
         # Validate transaction type
         valid_types = dict(Transaction.TYPE_CHOICES)
         tx_type = tx.get("transaction_type", "FEE_CHARGE")
@@ -217,7 +217,7 @@ def process_pdf_statement_with_gemini(statement_instance):
                 i, statement_instance.pk, tx_type
             )
             continue
-        
+
         # Validate category (warn but don't skip - use default)
         category = tx.get("category", "Miscellaneous & Other")
         if category not in ALLOWED_CATEGORIES:
@@ -226,7 +226,7 @@ def process_pdf_statement_with_gemini(statement_instance):
                 i, statement_instance.pk, category
             )
             category = "Miscellaneous & Other"
-        
+
         validated_transactions.append(
             Transaction(
                 statement=statement_instance,
@@ -238,7 +238,7 @@ def process_pdf_statement_with_gemini(statement_instance):
                 category=category,
             )
         )
-    
+
     with db_transaction.atomic():
         Transaction.objects.filter(statement=statement_instance).delete()
         statement_instance.ai_evaluation = data.get("ai_evaluation", "")
