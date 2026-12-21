@@ -11,8 +11,8 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
-from .models import AuditEvent
-from .two_factor import (
+from ..models import AuditEvent
+from ..two_factor import (
     create_login_challenge,
     encrypt_totp_secret,
     generate_recovery_codes,
@@ -208,7 +208,7 @@ class LoginProtectionTests(AccountTestCase):
         self.assertEqual(response.status_code, 400)
 
     def authenticate_with_token(self):
-        from .two_factor import issue_token_pair
+        from ..two_factor import issue_token_pair
 
         pair = issue_token_pair(self.user, get_security_settings(self.user).auth_version)
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {pair['access']}")

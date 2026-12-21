@@ -20,9 +20,9 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import AuditEvent, BankStatement, GeminiUsageRecord, Transaction, UserSecuritySettings
-from .services import StatementProcessingError, process_pdf_statement_with_gemini
-from .tasks import fail_stuck_statements_task, process_statement_task
+from ..models import AuditEvent, BankStatement, GeminiUsageRecord, Transaction, UserSecuritySettings
+from ..services import StatementProcessingError, process_pdf_statement_with_gemini
+from ..tasks import fail_stuck_statements_task, process_statement_task
 
 User = get_user_model()
 PASSWORD = 'StrongPass123!'
@@ -61,7 +61,7 @@ class StatementTestCase(TestCase):
         return BankStatement.objects.create(user=self.user, file=self.pdf(), **kwargs)
 
     def upload(self):
-        with patch('statements.views.process_statement_task.delay') as delay:
+        with patch('statements.views.statements.process_statement_task.delay') as delay:
             with self.captureOnCommitCallbacks(execute=True):
                 response = self.client.post('/api/statements/upload/', {'file': self.pdf()})
         self.delay = delay
@@ -98,7 +98,7 @@ class FileLifecycleTests(StatementTestCase):
         self.assertEqual(self.files(), [])
 
     def test_failed_upload_leaves_no_file(self):
-        with patch('statements.views.record_audit_event', side_effect=DatabaseError):
+        with patch('statements.views.statements.record_audit_event', side_effect=DatabaseError):
             response = self.upload()
 
         self.assertEqual(response.status_code, 503)
@@ -169,7 +169,7 @@ class UploadLimitTests(StatementTestCase):
 
     @override_settings(GEMINI_MONTHLY_LIMIT_PER_USER=1)
     def test_upload_that_could_not_be_queued_is_not_counted(self):
-        with patch('statements.views.process_statement_task.delay', side_effect=OSError):
+        with patch('statements.views.statements.process_statement_task.delay', side_effect=OSError):
             response = self.client.post('/api/statements/upload/', {'file': self.pdf()})
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.upload().status_code, 202)
@@ -307,7 +307,7 @@ class TaskTests(GeminiTestCase):
     def test_hanging_requests_are_bounded(self):
         from django.conf import settings
 
-        from .services import _get_gemini_client
+        from ..services import _get_gemini_client
 
         with patch('statements.services.google_genai.Client') as client:
             _get_gemini_client()
@@ -362,5 +362,5 @@ class ListTests(StatementTestCase):
 class ErrorHandlingTests(StatementTestCase):
     def test_internal_lookup_errors_are_not_reported_as_bad_tokens(self):
         self.client.raise_request_exception = False
-        with patch('statements.views.AnalyticsView.get', side_effect=BankStatement.DoesNotExist):
+        with patch('statements.views.statements.AnalyticsView.get', side_effect=BankStatement.DoesNotExist):
             self.assertEqual(self.client.get('/api/statements/analytics/').status_code, 500)

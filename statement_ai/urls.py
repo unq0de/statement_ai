@@ -1,8 +1,8 @@
-from django.contrib import admin
-from django.urls import path, include
 from django.conf import settings
+from django.contrib import admin
+from django.urls import include, path
 
-from statements.views import health_check
+from statements.views.health import health_check
 
 urlpatterns = [
     path('health/', health_check, name='health_check'),

@@ -1,30 +1,35 @@
 from django.urls import path
-from .views import (
+
+from .views.accounts import (
+    AccountDeleteView,
+    DataExportView,
     LoginView,
     LogoutView,
+    PasswordResetConfirmView,
+    PasswordResetRequestView,
+    PasswordRevokingTokenRefreshView,
+    RegisterView,
+    RegistrationConfirmationRequestView,
+    RegistrationConfirmView,
+)
+from .views.statements import (
+    AnalyticsView,
+    StatementBulkDeleteView,
+    StatementDetailView,
+    StatementFileDownloadView,
+    StatementListView,
+    StatementProcessingStatusView,
+    StatementUploadView,
+    TransactionDetailView,
+    TransactionListView,
+)
+from .views.two_factor import (
     TwoFactorDisableView,
     TwoFactorEnableView,
     TwoFactorLoginView,
     TwoFactorRecoveryCodesView,
     TwoFactorSetupView,
     TwoFactorStatusView,
-    RegistrationConfirmView,
-    RegistrationConfirmationRequestView,
-    PasswordResetConfirmView,
-    PasswordResetRequestView,
-    PasswordRevokingTokenRefreshView,
-    RegisterView,
-    StatementListView,
-    StatementDetailView,
-    StatementUploadView,
-    StatementProcessingStatusView,
-    AnalyticsView,
-    TransactionListView,
-    TransactionDetailView,
-    StatementBulkDeleteView,
-    StatementFileDownloadView,
-    AccountDeleteView,
-    DataExportView,
 )
 
 urlpatterns = [

@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from .two_factor import decrypt_totp_secret, encrypt_totp_secret, hash_recovery_code
+from ..two_factor import decrypt_totp_secret, encrypt_totp_secret, hash_recovery_code
 
 PRODUCTION = {
     'DEBUG': '0',
@@ -123,7 +123,7 @@ class KeyRotationTests(SimpleTestCase):
 class HealthTests(TestCase):
     def test_health_does_not_name_components(self):
         self.assertEqual(self.client.get('/health/').json(), {'status': 'ok'})
-        with patch('statements.views.cache.set', side_effect=OSError):
+        with patch('statements.views.health.cache.set', side_effect=OSError):
             response = self.client.get('/health/')
         self.assertEqual((response.status_code, response.json()), (503, {'status': 'error'}))
 

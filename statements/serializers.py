@@ -3,21 +3,21 @@ import hmac
 
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.contrib.auth.tokens import default_token_generator
-from django.db import transaction
-from rest_framework import serializers
 from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
+from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
 from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
 from rest_framework_simplejwt.utils import get_md5_hash_password
 
-from .models import BankStatement, Transaction, UserSecuritySettings
 from .audit import record_audit_event
+from .models import BankStatement, Transaction, UserSecuritySettings
 from .throttles import clear_failed_logins, record_failed_login
 from .tokens import email_confirmation_token_generator
 from .two_factor import create_login_challenge, get_security_settings
