@@ -4,166 +4,126 @@ title: Installation
 permalink: /installation/
 ---
 
-# Installation and setup
-
-The project is built to run with Docker Compose. This page covers the supported Docker setup, the two database options and how to verify the result. Every environment variable is described on the [Configuration]({{ '/configuration/' | relative_url }}) page. Production topics are on the [Deployment]({{ '/deployment/' | relative_url }}) page.
+This page covers the choices beyond the default setup: the database, a production start, updates and running without Docker. For a first run, follow [Getting started](../getting-started/index.md) instead.
 
 ## Requirements
 
-- Docker and Docker Compose
-- A Google Gemini API key
-- An SMTP server, only if you run with `DEBUG=0`. In development, emails are printed to the web container log.
+- Docker with Docker Compose 2.20 or newer
+- a [Gemini API key](https://aistudio.google.com/apikey)
+- an SMTP server, only with `DEBUG=0`
 
-Python 3.11 is only needed if you run the project outside Docker; the image already contains it.
+## Two ways to start
 
-## 1. Clone the repository
+| | Local development | Production |
+| --- | --- | --- |
+| Command | `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build` | `docker compose up -d --build` |
+| `DEBUG` | `1` | `0` |
+| Source code | mounted from your folder, `web` reloads on changes | fixed in the image |
+| PostgreSQL port | open on this computer | closed |
 
-```bash
-git clone https://github.com/unq0de/statement_ai.git
-cd statement_ai
-```
+In both cases the API listens on `127.0.0.1:8001`, so only this computer can reach it. Production needs more settings and a reverse proxy; see [Deployment](../deployment/index.md).
 
-## 2. Create the environment file
+On every start, Compose first runs the one-off `migrate` service, which creates or updates the database tables. `web`, `worker` and `beat` start only if it succeeds.
 
-```bash
-cp .env.example .env
-```
+## Choose a database
 
-At a minimum set `SECRET_KEY` and `GEMINI_API_KEY`. Review these as well:
+### Local PostgreSQL
 
-- `DATA_RETENTION_DAYS`: `.env.example` sets `1`. Any statement older than that is deleted by the nightly cleanup job. The application default is `365`.
-- `POSTGRES_PASSWORD`: the example value is only suitable for local use.
-- `DEBUG`: Compose passes it through without a default. Set it explicitly to `1` for development or `0` for production.
-
-A short development configuration looks like this:
-
-```dotenv
-SECRET_KEY=change-me-to-a-long-random-string
-DEBUG=1
-GEMINI_API_KEY=your-gemini-api-key
-DATA_RETENTION_DAYS=365
-DB_ENGINE=local
-```
-
-`.env.example` contains the complete list with sensible defaults. Never commit `.env`.
-
-## 3. Choose a database
-
-### Local PostgreSQL container (default)
-
-With `DB_ENGINE=local`, Compose runs a `postgres:15-alpine` service named `db`. The containers always connect to it as host `db` on port `5432`; Compose sets those two values itself, so `POSTGRES_HOST` and `POSTGRES_PORT` in `.env` do not affect the containers. Database name, user and password come from `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`.
+This is the default. Compose runs PostgreSQL 15 in the `db` container and keeps the data in the `postgres_data` volume.
 
 ```dotenv
 DB_ENGINE=local
-POSTGRES_DB=statement_ai_db
-POSTGRES_USER=statement_ai_user
-POSTGRES_PASSWORD=choose-a-password
+COMPOSE_PROFILES=local-db
+POSTGRES_PASSWORD=<your password>
 ```
 
-Data is stored in the `postgres_data` Docker volume.
+### Supabase
 
-### Hosted Supabase database
-
-Supabase is hosted PostgreSQL. The project connects to it with the same Django backend, so no code changes are needed. Create a project in the Supabase dashboard, then copy the connection values from **Project Settings → Database**. The pooler hosts usually suit container deployments better; the direct host also works for a single always-on container.
+Create a project, then copy the connection values from the database settings in the Supabase dashboard.
 
 ```dotenv
 DB_ENGINE=supabase
-SUPABASE_DB_HOST=your-host.supabase.com
-SUPABASE_DB_PORT=5432
-SUPABASE_DB_NAME=postgres
-SUPABASE_DB_USER=postgres
-SUPABASE_DB_PASSWORD=your-password
-SUPABASE_DB_SSLMODE=require
+COMPOSE_PROFILES=
+SUPABASE_DB_HOST=<host>
+SUPABASE_DB_USER=<user>
+SUPABASE_DB_PASSWORD=<password>
 ```
 
-Use port `6543` with the transaction pooler. The migrations create the schema automatically; you do not create tables by hand. When `DEBUG=0`, host, user and password are required and the application refuses to start without them.
+The empty `COMPOSE_PROFILES` keeps the local database container from starting. For the transaction pooler, also set `SUPABASE_DB_PORT=6543`. The tables are created on the first start.
 
-The `db` service has no Compose profile, and nothing in the repository stops it from starting when `DB_ENGINE=supabase`. An idle local PostgreSQL container is harmless, but it publishes port `5432` on the host.
+Then protect the data:
 
-## 4. Start the services
+1. **Close Supabase's own web API.** It could expose the tables. The steps are under [Security](../security/index.md#supabase).
+2. **Verify the server.** Download the database certificate from the dashboard, mount it into the containers and set `SUPABASE_DB_SSLROOTCERT` to its path there.
 
-```bash
-docker compose up -d --build
-```
+## Email
 
-What happens:
+Registration and password reset send email through the `worker`. With `DEBUG=1`, messages are written to its log. With `DEBUG=0`, you need the SMTP settings from [Configuration](../configuration/index.md#email).
 
-1. The image is built from the `Dockerfile`.
-2. `redis` and `db` start and wait for their health checks.
-3. The one-off `migrate` service runs `python manage.py migrate --noinput`.
-4. When migrations succeed, `web`, `worker` and `cron` start. If they fail, those three stay down.
+The links in the emails lead to two pages of **your own** application, `REGISTRATION_CONFIRMATION_URL` and `PASSWORD_RESET_URL`. Those pages read `uid` and `token` from the URL fragment and send them to the API.
 
-Redis serves two purposes. Database `0` is the Celery broker (`CELERY_BROKER_URL`). Database `1` is the Django cache (`REDIS_URL`), which holds rate-limit and failed-login counters.
+The texts are in `templates/emails/`. `EMAIL_USE_HTML_TEMPLATES=1` adds an HTML version.
 
-## 5. Optional admin user
+## Updating
 
-```bash
-docker compose exec web python manage.py createsuperuser
-```
+Back up the database, get the new code and run the start command again. Migrations are applied automatically.
 
-## 6. Verify the installation
+### Updating from a version with a cron container
 
-```bash
-docker compose ps
-curl -i http://localhost:8001/api/statements/
-```
+Older versions used a `cron` container and ran as root. Do this once:
 
-`migrate` should be `Exited (0)`, the other services `running`, and the request should return `401 Unauthorized`. The Django admin is at `http://localhost:8001/admin/`.
+1. If you use the local database, add `COMPOSE_PROFILES=local-db` to `.env`.
+2. Build the new image and hand existing PDFs to the new, unprivileged user:
 
-For a fuller check, register a user, confirm the email and upload a statement as described in [Getting started]({{ '/getting-started/' | relative_url }}).
+   ```bash
+   docker compose build
+   docker compose run --rm --user root --cap-add CHOWN --cap-add DAC_OVERRIDE --no-deps web chown -R app:app /app/media
+   ```
 
-## Email in development and production
+3. Start with your usual command and add `--remove-orphans`, which removes the old container.
+4. Adapt your clients to the API changes below.
 
-Registration confirmation and password reset both send email. With `DEBUG=1` and no `EMAIL_BACKEND` set, Django prints the messages to the web container log:
-
-```bash
-docker compose logs web | tail -n 40
-```
-
-The links in those messages point to `REGISTRATION_CONFIRMATION_URL` and `PASSWORD_RESET_URL`, with `uid` and `token` in the URL fragment. These are pages of your own client application. In development they default to `http://localhost:3000/...` and nothing has to listen there. With `DEBUG=0` you need working SMTP settings and absolute HTTPS URLs for both. Set `EMAIL_USE_HTML_TEMPLATES=1` to send an HTML version in addition to plain text; the templates are in `templates/emails/`.
-
-## Scheduled cleanup
-
-The `cron` service runs `python manage.py delete_expired_data` every day at 03:00 container time (UTC) and writes its output to the container log:
-
-```bash
-docker compose logs -f cron
-```
-
-Run it by hand at any time:
-
-```bash
-docker compose exec cron python manage.py delete_expired_data
-```
-
-To change the schedule, edit `cron/statement-ai-cron` and rebuild with `docker compose up -d --build cron`. If you do not want the container, remove the `cron` service and schedule `docker compose exec web python manage.py delete_expired_data` from the host. The command's exact effects are listed under [Security]({{ '/security/#retention-and-erasure' | relative_url }}).
+| Area | Change |
+| --- | --- |
+| Lists | `GET /api/statements/` and `GET /api/transactions/` return pages with `count`, `next`, `previous` and `results`. |
+| Statement list | No longer contains `transactions`; the detail endpoint does. |
+| Statement fields | `file` is gone, use `/api/statements/<id>/file/`. `skipped_transactions` is new. |
+| Tokens | Access tokens are valid for 15 minutes instead of 60. `POST /api/auth/refresh/` also returns a new refresh token, and the old one stops working. |
+| Logout | `POST /api/auth/logout/` is new. |
+| Account deletion | Needs `code` when 2FA is enabled. |
+| Export | Also contains `audit_events`, `api_usage` and `gemini_usage`. |
+| Removed | `/api/analytics/` (use `/api/statements/analytics/`) and `/media/`. `/health/` returns only `status`. |
+| Oversized requests | Answered with `413`. |
 
 ## Running without Docker
 
-The repository does not include a non-Docker guide, and the steps below are derived from `settings.py` rather than from a full run. You need Python 3.11, PostgreSQL and Redis (the worker needs a broker):
+You need Python 3.13, PostgreSQL and Redis.
 
 ```bash
-pip install -r requirements.txt
-export DEBUG=1 SECRET_KEY=dev-only GEMINI_API_KEY=your-key
-export POSTGRES_HOST=localhost
-export CELERY_BROKER_URL=redis://localhost:6379/0
+python3 -m venv .venv
+. .venv/bin/activate
+pip install --require-hashes -r requirements.txt
+
+export DEBUG=1 SECRET_KEY=local-only GEMINI_API_KEY=<your key>
+export POSTGRES_HOST=localhost POSTGRES_DB=<name> POSTGRES_USER=<user> POSTGRES_PASSWORD=<password>
+export REDIS_URL=redis://localhost:6379/1 CELERY_BROKER_URL=redis://localhost:6379/0
+
 python manage.py migrate
-python manage.py runserver 0.0.0.0:8001
-celery -A statement_ai worker --loglevel=INFO
+python manage.py runserver 8001
 ```
 
-Run the last command in a second terminal. The default `POSTGRES_HOST` is `db`, the Compose service name, which is why it has to be overridden here.
+Start the worker in a second terminal with the same environment, and `beat` in a third if you want the scheduled jobs:
 
-## Runtime notes
+```bash
+celery -A statement_ai worker --loglevel=INFO
+celery -A statement_ai beat --loglevel=INFO --schedule=/tmp/celerybeat-schedule
+```
 
-- `web` runs gunicorn (`statement_ai.wsgi:application`) on port `8001`. With `GUNICORN_EXTRA_ARGS=--reload` from `.env.example` it reloads on code changes.
-- `worker` runs `celery -A statement_ai worker --loglevel=INFO --concurrency=2` as user `nobody`.
-- The project directory is bind-mounted into the containers, so code changes show up without a rebuild. The worker does not reload by itself; run `docker compose restart worker` after changing task or service code.
-- Uploaded PDFs are stored in the `media_data` volume, mounted at `/app/media`.
+The application reads environment variables only. It does not load `.env` by itself.
 
 ## Related pages
 
-- [Getting started]({{ '/getting-started/' | relative_url }})
-- [Configuration]({{ '/configuration/' | relative_url }})
-- [Deployment]({{ '/deployment/' | relative_url }})
-- [Troubleshooting]({{ '/troubleshooting/' | relative_url }})
+- [Getting started](../getting-started/index.md)
+- [Configuration](../configuration/index.md)
+- [Deployment](../deployment/index.md)
+- [Troubleshooting](../troubleshooting/index.md)

@@ -1,176 +1,130 @@
+# Safe defaults for production. For development, add the second file:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+#
+# DB_ENGINE=local needs COMPOSE_PROFILES=local-db in .env, which starts the
+# "db" container. DB_ENGINE=supabase needs no database container.
+
+x-app: &app
+  build: .
+  image: statement-ai
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  # Shared by all containers. A service that sets its own "environment" would
+  # replace this list, so add new variables here.
+  environment:
+    - GUNICORN_WORKERS=${GUNICORN_WORKERS:-3}
+    - GUNICORN_THREADS=${GUNICORN_THREADS:-4}
+    - GUNICORN_TIMEOUT=${GUNICORN_TIMEOUT:-60}
+    - GUNICORN_EXTRA_ARGS=${GUNICORN_EXTRA_ARGS:-}
+    - DEBUG=${DEBUG:-0}
+    - SECRET_KEY=${SECRET_KEY:-}
+    - ADMIN_ENABLED=${ADMIN_ENABLED:-}
+    - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
+    - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
+    - NUM_PROXIES=${NUM_PROXIES:-0}
+    - SECURE_SSL_REDIRECT=${SECURE_SSL_REDIRECT:-}
+    - SECURE_HSTS_SECONDS=${SECURE_HSTS_SECONDS:-}
+    - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
+    - GEMINI_TIMEOUT_SECONDS=${GEMINI_TIMEOUT_SECONDS:-180}
+    - GEMINI_MONTHLY_LIMIT_PER_USER=${GEMINI_MONTHLY_LIMIT_PER_USER:-0}
+    - API_USAGE_TRACKING_ENABLED=${API_USAGE_TRACKING_ENABLED:-1}
+    - API_USAGE_RETENTION_DAYS=${API_USAGE_RETENTION_DAYS:-90}
+    - AUDIT_LOG_RETENTION_DAYS=${AUDIT_LOG_RETENTION_DAYS:-365}
+    - DATA_RETENTION_DAYS=${DATA_RETENTION_DAYS:-365}
+    - UNCONFIRMED_ACCOUNT_RETENTION_DAYS=${UNCONFIRMED_ACCOUNT_RETENTION_DAYS:-7}
+    - PASSWORD_MIN_LENGTH=${PASSWORD_MIN_LENGTH:-12}
+    - PASSWORD_CHECK_USER_ATTRIBUTES=${PASSWORD_CHECK_USER_ATTRIBUTES:-1}
+    - PASSWORD_CHECK_COMMON=${PASSWORD_CHECK_COMMON:-1}
+    - PASSWORD_CHECK_NUMERIC=${PASSWORD_CHECK_NUMERIC:-1}
+    - PASSWORD_CHECK_SPECIAL_CHARACTERS=${PASSWORD_CHECK_SPECIAL_CHARACTERS:-1}
+    - REDIS_URL=${REDIS_URL:-redis://redis:6379/1}
+    - CELERY_BROKER_URL=${CELERY_BROKER_URL:-redis://redis:6379/0}
+    - EMAIL_BACKEND=${EMAIL_BACKEND:-}
+    - EMAIL_HOST=${EMAIL_HOST:-}
+    - EMAIL_PORT=${EMAIL_PORT:-587}
+    - EMAIL_HOST_USER=${EMAIL_HOST_USER:-}
+    - EMAIL_HOST_PASSWORD=${EMAIL_HOST_PASSWORD:-}
+    - EMAIL_USE_TLS=${EMAIL_USE_TLS:-}
+    - EMAIL_USE_SSL=${EMAIL_USE_SSL:-}
+    - EMAIL_TIMEOUT=${EMAIL_TIMEOUT:-10}
+    - EMAIL_USE_HTML_TEMPLATES=${EMAIL_USE_HTML_TEMPLATES:-0}
+    - DEFAULT_FROM_EMAIL=${DEFAULT_FROM_EMAIL:-}
+    - PASSWORD_RESET_TIMEOUT=${PASSWORD_RESET_TIMEOUT:-3600}
+    - PASSWORD_RESET_URL=${PASSWORD_RESET_URL:-}
+    - REGISTRATION_CONFIRMATION_URL=${REGISTRATION_CONFIRMATION_URL:-}
+    - TWO_FACTOR_ENABLED=${TWO_FACTOR_ENABLED:-1}
+    - TWO_FACTOR_ISSUER=${TWO_FACTOR_ISSUER:-Statement AI}
+    - TWO_FACTOR_ENCRYPTION_KEY=${TWO_FACTOR_ENCRYPTION_KEY:-}
+    - RECOVERY_CODE_KEY=${RECOVERY_CODE_KEY:-}
+    - TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS=${TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS:-300}
+    - TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS=${TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS:-5}
+    - TWO_FACTOR_RECOVERY_CODE_COUNT=${TWO_FACTOR_RECOVERY_CODE_COUNT:-10}
+    - DB_ENGINE=${DB_ENGINE:-local}
+    - POSTGRES_HOST=db
+    - POSTGRES_PORT=5432
+    - POSTGRES_DB=${POSTGRES_DB:-statement_ai_db}
+    - POSTGRES_USER=${POSTGRES_USER:-statement_ai_user}
+    - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-}
+    - SUPABASE_DB_HOST=${SUPABASE_DB_HOST:-}
+    - SUPABASE_DB_PORT=${SUPABASE_DB_PORT:-5432}
+    - SUPABASE_DB_NAME=${SUPABASE_DB_NAME:-postgres}
+    - SUPABASE_DB_USER=${SUPABASE_DB_USER:-}
+    - SUPABASE_DB_PASSWORD=${SUPABASE_DB_PASSWORD:-}
+    - SUPABASE_DB_SSLMODE=${SUPABASE_DB_SSLMODE:-require}
+    - SUPABASE_DB_SSLROOTCERT=${SUPABASE_DB_SSLROOTCERT:-}
+    - SUPABASE_DB_CONN_MAX_AGE=${SUPABASE_DB_CONN_MAX_AGE:-60}
+  depends_on:
+    db:
+      condition: service_healthy
+      required: false
+    redis:
+      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
+
 services:
   web:
-    build: .
-    command: sh -c "python manage.py collectstatic --noinput && exec gunicorn statement_ai.wsgi:application --bind 0.0.0.0:8001 --workers ${GUNICORN_WORKERS:-3} --timeout ${GUNICORN_TIMEOUT:-60} ${GUNICORN_EXTRA_ARGS:-}"
+    <<: *app
     volumes:
-      - .:/app
       - media_data:/app/media
     ports:
-      - "8001:8001"
-    environment: &app_environment
-      - DEBUG=${DEBUG}
-      - SECRET_KEY=${SECRET_KEY}
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
-      - API_USAGE_TRACKING_ENABLED=${API_USAGE_TRACKING_ENABLED:-1}
-      - API_USAGE_RETENTION_DAYS=${API_USAGE_RETENTION_DAYS:-90}
-      - AUDIT_LOG_RETENTION_DAYS=${AUDIT_LOG_RETENTION_DAYS:-365}
-      - GEMINI_MONTHLY_LIMIT_PER_USER=${GEMINI_MONTHLY_LIMIT_PER_USER:-0}
-      - PASSWORD_MIN_LENGTH=${PASSWORD_MIN_LENGTH:-12}
-      - PASSWORD_CHECK_USER_ATTRIBUTES=${PASSWORD_CHECK_USER_ATTRIBUTES:-1}
-      - PASSWORD_CHECK_COMMON=${PASSWORD_CHECK_COMMON:-1}
-      - PASSWORD_CHECK_NUMERIC=${PASSWORD_CHECK_NUMERIC:-1}
-      - PASSWORD_CHECK_SPECIAL_CHARACTERS=${PASSWORD_CHECK_SPECIAL_CHARACTERS:-1}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379/1}
-      - CELERY_BROKER_URL=${CELERY_BROKER_URL:-redis://redis:6379/0}
-      - NUM_PROXIES=${NUM_PROXIES:-0}
-      - EMAIL_BACKEND=${EMAIL_BACKEND:-}
-      - EMAIL_HOST=${EMAIL_HOST:-}
-      - EMAIL_PORT=${EMAIL_PORT:-587}
-      - EMAIL_HOST_USER=${EMAIL_HOST_USER:-}
-      - EMAIL_HOST_PASSWORD=${EMAIL_HOST_PASSWORD:-}
-      - EMAIL_USE_TLS=${EMAIL_USE_TLS:-}
-      - EMAIL_USE_SSL=${EMAIL_USE_SSL:-}
-      - EMAIL_TIMEOUT=${EMAIL_TIMEOUT:-10}
-      - EMAIL_USE_HTML_TEMPLATES=${EMAIL_USE_HTML_TEMPLATES:-0}
-      - DEFAULT_FROM_EMAIL=${DEFAULT_FROM_EMAIL:-}
-      - PASSWORD_RESET_TIMEOUT=${PASSWORD_RESET_TIMEOUT:-3600}
-      - PASSWORD_RESET_URL=${PASSWORD_RESET_URL:-}
-      - REGISTRATION_CONFIRMATION_URL=${REGISTRATION_CONFIRMATION_URL:-}
-      - TWO_FACTOR_ENABLED=${TWO_FACTOR_ENABLED:-1}
-      - TWO_FACTOR_ISSUER=${TWO_FACTOR_ISSUER:-Statement AI}
-      - TWO_FACTOR_ENCRYPTION_KEY=${TWO_FACTOR_ENCRYPTION_KEY:-}
-      - TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS=${TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS:-300}
-      - TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS=${TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS:-5}
-      - TWO_FACTOR_RECOVERY_CODE_COUNT=${TWO_FACTOR_RECOVERY_CODE_COUNT:-10}
-      - DATA_RETENTION_DAYS=${DATA_RETENTION_DAYS:-365}
-      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
-      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
-      # DB_ENGINE=local (default) uses the "db" container below.
-      # DB_ENGINE=supabase uses a hosted Supabase Postgres instance instead.
-      - DB_ENGINE=${DB_ENGINE:-local}
-      - POSTGRES_HOST=db
-      - POSTGRES_PORT=5432
-      - POSTGRES_DB=${POSTGRES_DB:-statement_ai_db}
-      - POSTGRES_USER=${POSTGRES_USER:-statement_ai_user}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-statement_ai_password}
-      - SUPABASE_DB_HOST=${SUPABASE_DB_HOST:-}
-      - SUPABASE_DB_PORT=${SUPABASE_DB_PORT:-5432}
-      - SUPABASE_DB_NAME=${SUPABASE_DB_NAME:-postgres}
-      - SUPABASE_DB_USER=${SUPABASE_DB_USER:-}
-      - SUPABASE_DB_PASSWORD=${SUPABASE_DB_PASSWORD:-}
-      - SUPABASE_DB_SSLMODE=${SUPABASE_DB_SSLMODE:-require}
+      # Only reachable from this host. A reverse proxy with TLS goes in front.
+      - "127.0.0.1:8001:8001"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health/', timeout=5)"]
+      test: ["CMD", "python", "docker/healthcheck.py"]
       interval: 30s
-      timeout: 5s
+      timeout: 10s
       retries: 3
       start_period: 15s
-    depends_on:
-      db:
-        condition: service_healthy
-        required: false
-      redis:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
 
   migrate:
-    build: .
+    <<: *app
     command: python manage.py migrate --noinput
-    volumes:
-      - .:/app
-    environment: *app_environment
+    restart: "no"
     depends_on:
       db:
         condition: service_healthy
         required: false
 
   worker:
-    build: .
+    <<: *app
     command: celery -A statement_ai worker --loglevel=INFO --concurrency=2
-    user: nobody
     volumes:
-      - .:/app
       - media_data:/app/media
-    environment: *app_environment
-    depends_on:
-      db:
-        condition: service_healthy
-        required: false
-      redis:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
 
-  cron:
-    build: .
-    command: [ "sh", "/app/cron/entrypoint.sh" ]
-    volumes:
-      - .:/app
-      - media_data:/app/media
-    environment:
-      - DEBUG=${DEBUG}
-      - SECRET_KEY=${SECRET_KEY}
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
-      - API_USAGE_TRACKING_ENABLED=${API_USAGE_TRACKING_ENABLED:-1}
-      - API_USAGE_RETENTION_DAYS=${API_USAGE_RETENTION_DAYS:-90}
-      - AUDIT_LOG_RETENTION_DAYS=${AUDIT_LOG_RETENTION_DAYS:-365}
-      - GEMINI_MONTHLY_LIMIT_PER_USER=${GEMINI_MONTHLY_LIMIT_PER_USER:-0}
-      - PASSWORD_MIN_LENGTH=${PASSWORD_MIN_LENGTH:-12}
-      - PASSWORD_CHECK_USER_ATTRIBUTES=${PASSWORD_CHECK_USER_ATTRIBUTES:-1}
-      - PASSWORD_CHECK_COMMON=${PASSWORD_CHECK_COMMON:-1}
-      - PASSWORD_CHECK_NUMERIC=${PASSWORD_CHECK_NUMERIC:-1}
-      - PASSWORD_CHECK_SPECIAL_CHARACTERS=${PASSWORD_CHECK_SPECIAL_CHARACTERS:-1}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379/1}
-      - CELERY_BROKER_URL=${CELERY_BROKER_URL:-redis://redis:6379/0}
-      - NUM_PROXIES=${NUM_PROXIES:-0}
-      - EMAIL_BACKEND=${EMAIL_BACKEND:-}
-      - EMAIL_HOST=${EMAIL_HOST:-}
-      - EMAIL_PORT=${EMAIL_PORT:-587}
-      - EMAIL_HOST_USER=${EMAIL_HOST_USER:-}
-      - EMAIL_HOST_PASSWORD=${EMAIL_HOST_PASSWORD:-}
-      - EMAIL_USE_TLS=${EMAIL_USE_TLS:-}
-      - EMAIL_USE_SSL=${EMAIL_USE_SSL:-}
-      - EMAIL_TIMEOUT=${EMAIL_TIMEOUT:-10}
-      - EMAIL_USE_HTML_TEMPLATES=${EMAIL_USE_HTML_TEMPLATES:-0}
-      - DEFAULT_FROM_EMAIL=${DEFAULT_FROM_EMAIL:-}
-      - PASSWORD_RESET_TIMEOUT=${PASSWORD_RESET_TIMEOUT:-3600}
-      - PASSWORD_RESET_URL=${PASSWORD_RESET_URL:-}
-      - REGISTRATION_CONFIRMATION_URL=${REGISTRATION_CONFIRMATION_URL:-}
-      - TWO_FACTOR_ENABLED=${TWO_FACTOR_ENABLED:-1}
-      - TWO_FACTOR_ISSUER=${TWO_FACTOR_ISSUER:-Statement AI}
-      - TWO_FACTOR_ENCRYPTION_KEY=${TWO_FACTOR_ENCRYPTION_KEY:-}
-      - TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS=${TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS:-300}
-      - TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS=${TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS:-5}
-      - TWO_FACTOR_RECOVERY_CODE_COUNT=${TWO_FACTOR_RECOVERY_CODE_COUNT:-10}
-      - DATA_RETENTION_DAYS=${DATA_RETENTION_DAYS:-365}
-      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
-      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
-      - DB_ENGINE=${DB_ENGINE:-local}
-      - POSTGRES_HOST=db
-      - POSTGRES_PORT=5432
-      - POSTGRES_DB=${POSTGRES_DB:-statement_ai_db}
-      - POSTGRES_USER=${POSTGRES_USER:-statement_ai_user}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-statement_ai_password}
-      - SUPABASE_DB_HOST=${SUPABASE_DB_HOST:-}
-      - SUPABASE_DB_PORT=${SUPABASE_DB_PORT:-5432}
-      - SUPABASE_DB_NAME=${SUPABASE_DB_NAME:-postgres}
-      - SUPABASE_DB_USER=${SUPABASE_DB_USER:-}
-      - SUPABASE_DB_PASSWORD=${SUPABASE_DB_PASSWORD:-}
-      - SUPABASE_DB_SSLMODE=${SUPABASE_DB_SSLMODE:-require}
-    depends_on:
-      db:
-        condition: service_healthy
-        required: false
-      redis:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
+  # Starts the scheduled jobs (retention cleanup, stuck statements). The worker
+  # runs them. Never start more than one.
+  beat:
+    <<: *app
+    command: celery -A statement_ai beat --loglevel=INFO --schedule=/tmp/celerybeat-schedule --pidfile=
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
     command:
       - redis-server
       - --appendonly
@@ -188,13 +142,14 @@ services:
       retries: 10
 
   db:
-    image: postgres:15-alpine
-    ports:
-      - "5432:5432"
+    image: postgres:15-alpine@sha256:9b8a3e9df409af98166c2faa940273f65a7a09fe4d5639c12027106aaaf3f8c1
+    profiles: [local-db]
+    restart: unless-stopped
     environment:
       - POSTGRES_DB=${POSTGRES_DB:-statement_ai_db}
       - POSTGRES_USER=${POSTGRES_USER:-statement_ai_user}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-statement_ai_password}
+      # No default: the container refuses to start without a password.
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

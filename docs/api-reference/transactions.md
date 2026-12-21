@@ -4,9 +4,7 @@ title: Transaction Endpoints
 permalink: /api-reference/transactions/
 ---
 
-# Transaction endpoints
-
-The transaction routes expose the entries Gemini extracted from the user's statements. Both routes require authentication and are read-only: transactions cannot be created, edited or deleted through the API. They disappear when their statement is deleted.
+The transactions that Gemini extracted from the user's statements. Both endpoints require a login and are read-only. Transactions disappear when their statement is deleted.
 
 ## List transactions
 
@@ -15,11 +13,12 @@ GET /api/transactions/
 Authorization: Bearer <access_token>
 ```
 
-Returns transactions across all of the user's statements as a JSON array, without pagination.
+Returns transactions across all of the user's statements page by page.
 
 | Query parameter | Description |
 | --- | --- |
-| `statement_id` | Only transactions of this statement. Pass an integer. |
+| `statement_id` | Only transactions of this statement. Must be an integer, otherwise `400`. |
+| `page`, `page_size` | Page number and size. 50 entries by default, at most 200. |
 | `category` | Case-insensitive exact match, for example `Groceries & Food` (URL-encode it). |
 | `q` | Case-insensitive substring search over `description`, `payee_payer` and `category`. |
 | `ordering` | `date`, `-date`, `amount` or `-amount`. Default `-date`. Other values fall back to the default. |
@@ -36,20 +35,23 @@ curl -G http://localhost:8001/api/transactions/ \
 `200 OK`:
 
 ```json
-[
-  {
-    "id": 12,
-    "date": "2026-10-05",
-    "payee_payer": "Supermarket",
-    "description": "Weekly groceries",
-    "amount": "-65.40",
-    "transaction_type": "CARD_PAYMENT",
-    "category": "Groceries & Food"
-  }
-]
+{
+  "count": 1,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 12,
+      "date": "2026-10-05",
+      "payee_payer": "Supermarket",
+      "description": "Weekly groceries",
+      "amount": "-65.40",
+      "transaction_type": "CARD_PAYMENT",
+      "category": "Groceries & Food"
+    }
+  ]
+}
 ```
-
-The `statement_id` filter is not validated. A non-numeric value will most likely cause a `500` (inferred from the code, not tested), so pass an integer.
 
 ## Retrieve one transaction
 
@@ -76,10 +78,10 @@ Returns one transaction in the shape above. `404` if it does not exist or belong
 
 **Categories:** `Housing & Utilities`, `Groceries & Food`, `Dining Out & Cafes`, `Transportation`, `Shopping & Retail`, `Subscriptions & Media`, `Health & Medical`, `Financial & Insurance`, `Salary & Main Income`, `Secondary Income`, `Transfers & P2P`, `Education & Childcare`, `Travel & Vacations`, `Cash & ATM`, `Miscellaneous & Other`.
 
-Both lists are defined in the Gemini prompt. The database does not enforce them, and the code does not re-check Gemini's answer against them, so treat them as strongly expected rather than guaranteed.
+Both lists are enforced when the AI answer is stored: an unknown category becomes `Miscellaneous & Other`, and a row with an unknown type is skipped and counted in the statement's `skipped_transactions`.
 
 ## Related pages
 
-- [API overview]({{ '/api-reference/' | relative_url }})
-- [Statement endpoints]({{ '/api-reference/statements/' | relative_url }})
-- [Account and privacy endpoints]({{ '/api-reference/account/' | relative_url }})
+- [API overview](index.md)
+- [Statement endpoints](statements.md)
+- [Account and privacy endpoints](account.md)

@@ -4,27 +4,25 @@ title: API Reference
 permalink: /api-reference/
 ---
 
-# API Reference
+This page covers what applies to every request. The endpoints themselves are described on four pages:
 
-This reference describes the REST API as implemented in this repository. The repository has no OpenAPI or Swagger specification, so these pages are the reference. The detailed endpoint descriptions are split across four pages:
+- [Authentication](authentication.md): registration, login, 2FA, logout, password reset
+- [Statements](statements.md): upload, status, list, download, delete, AI evaluations
+- [Transactions](transactions.md): list, search and read
+- [Account and privacy](account.md): data export and account deletion
 
-- [Authentication endpoints]({{ '/api-reference/authentication/' | relative_url }}): registration, login, 2FA, token refresh, password reset
-- [Statement endpoints]({{ '/api-reference/statements/' | relative_url }}): upload, status, list, download, delete, analytics
-- [Transaction endpoints]({{ '/api-reference/transactions/' | relative_url }}): list, filter and read transactions
-- [Account and privacy endpoints]({{ '/api-reference/account/' | relative_url }}): data export and account deletion
-
-This page covers what applies everywhere: base URL, authentication, conventions, error formats, status codes and the endpoint overview.
+There is no OpenAPI specification; these pages are the reference.
 
 ## Base URL and format
 
 - Base URL with Docker Compose: `http://localhost:8001/api/`
 - Format: JSON, except the upload endpoint, which uses `multipart/form-data`
 - Authentication: JWT bearer token
-- Versioning: none. All routes are unversioned.
+- Paths end with a slash, and there is no version in the path
 
 ## Authentication
 
-The API uses `djangorestframework-simplejwt`. A successful login returns an `access` and a `refresh` token. Send the access token on every protected request:
+A login returns an `access` and a `refresh` token. Send the access token with every protected request:
 
 ```http
 Authorization: Bearer <access_token>
@@ -32,16 +30,20 @@ Authorization: Bearer <access_token>
 
 | Token | Lifetime |
 | --- | --- |
-| Access token | 60 minutes |
-| Refresh token | 1 day |
+| Access token | 15 minutes |
+| Refresh token | 1 day, single use |
 
-When the access token expires, call `POST /api/auth/refresh/`. Tokens stop working earlier if the user changes or resets the password, or enables or disables two-factor authentication. A request without a valid token to a protected endpoint returns `401 Unauthorized`.
+When the access token expires, call `POST /api/auth/refresh/`. It returns a new access token **and a new refresh token**; the old refresh token stops working, so store both. Tokens stop working earlier if the user logs out everywhere, changes or resets the password, or enables or disables two-factor authentication. A request without a valid token to a protected endpoint returns `401 Unauthorized`.
+
+Send no `Authorization` header to the public endpoints. Most of them also answer `401` if the header contains an expired or revoked token.
 
 ## Conventions
 
 **Ownership.** Statements and transactions are always filtered to the authenticated user. Requesting another user's resource returns `404`, exactly like a missing one.
 
-**Pagination.** There is none. List endpoints return a plain JSON array with everything that matches.
+**Pagination.** `GET /api/statements/` and `GET /api/transactions/` return pages: `{"count": 120, "next": "<url>", "previous": null, "results": [...]}`. A page has 50 entries. Use `page` to move and `page_size` (at most 200) to change the size.
+
+**Dates.** Timestamps are ISO 8601 in UTC, booking dates are `YYYY-MM-DD`.
 
 **Amounts.** `amount` is a decimal serialized as a string with two decimal places, for example `"-65.40"`.
 
@@ -53,13 +55,13 @@ Errors have several shapes, depending on where they originate:
 
 | Source | Shape | Example |
 | --- | --- | --- |
-| Statement AI views and rate limiting | `{"error": "message"}` | `{"error": "Rate limit exceeded."}` |
-| DRF authentication and permission checks | `{"detail": "message"}` | `{"detail": "Authentication credentials were not provided."}` |
-| SimpleJWT token errors | `{"detail": "...", "code": "token_not_valid", "messages": [...]}` | |
-| Serializer validation | field name mapped to a list of messages | `{"password": ["This password is too common."]}` |
-| Unexpected exceptions | `{"error": "An unexpected server error occurred."}` with status `500` | |
+| Statement AI and rate limits | `{"error": "message"}` | `{"error": "Rate limit exceeded."}` |
+| Missing login, or resource not found | `{"detail": "message"}` | `{"detail": "Authentication credentials were not provided."}` |
+| Invalid or expired token | `{"detail": "...", "code": "token_not_valid"}`, sometimes with `messages` | `{"detail": "Token is invalid or expired.", "code": "token_not_valid"}` |
+| Invalid input | field name mapped to a list of messages | `{"password": ["This password is too common."]}` |
+| Unexpected server error | `{"error": "message"}` with status `500` | `{"error": "An unexpected server error occurred."}` |
 
-A project-wide exception handler (`statements/exceptions.py`) converts DRF throttling errors to the `{"error": ...}` shape, and turns an unhandled "object does not exist" error, for example a token for a deleted user, into `401` with `{"error": "Invalid or expired token."}`. Any other unhandled exception is logged with its traceback and returned as the generic `500` message, without internal details.
+Server errors never contain internal details; those are only in the log.
 
 ## Status codes
 
@@ -73,13 +75,14 @@ A project-wide exception handler (`statements/exceptions.py`) converts DRF throt
 | `404` | Not found, not yours, or the feature is unavailable (2FA turned off) |
 | `405` | Method not allowed on this route |
 | `409` | Conflict: 2FA is already enabled |
+| `413` | The request body is too large (11 MB for uploads, 1 MB for everything else) |
 | `429` | A rate limit or the monthly processing limit was reached. The response has a `Retry-After` header. |
 | `500` | Unexpected server error |
 | `503` | An upload could not be stored or queued; or `/health/` found an unreachable dependency |
 
 ## Rate limits
 
-Requests over a limit receive `429 Too Many Requests`, an `error` field and a `Retry-After` header in seconds. Quotas use fixed windows. The full table, including per-endpoint limits and the failed-login cooldown, is on the [Configuration]({{ '/configuration/#rate-limits' | relative_url }}) page.
+Requests over a limit receive `429 Too Many Requests`, an `error` field and a `Retry-After` header in seconds. Quotas use fixed windows. The full table, including per-endpoint limits and the failed-login cooldown, is on the [Configuration](../configuration/index.md#rate-limits) page.
 
 ## Endpoint overview
 
@@ -90,7 +93,8 @@ Requests over a limit receive `429 Too Many Requests`, an `error` field and a `R
 | `POST` | `/api/auth/register/resend-confirmation/` | No | Resend the confirmation email |
 | `POST` | `/api/auth/login/` | No | Log in and receive tokens, or a 2FA challenge |
 | `POST` | `/api/auth/login/2fa/` | No | Complete a 2FA login with a TOTP or recovery code |
-| `POST` | `/api/auth/refresh/` | No | Get a new access token from a refresh token |
+| `POST` | `/api/auth/refresh/` | No | Exchange a refresh token for a new token pair |
+| `POST` | `/api/auth/logout/` | Yes | End this session or all sessions |
 | `POST` | `/api/auth/password-reset/` | No | Request a password reset email |
 | `POST` | `/api/auth/password-reset/confirm/` | No | Set a new password with a reset token |
 | `GET` | `/api/auth/2fa/` | Yes | Check 2FA status |
@@ -101,20 +105,19 @@ Requests over a limit receive `429 Too Many Requests`, an `error` field and a `R
 | `GET` | `/api/auth/export/` | Yes | Export personal data as JSON |
 | `DELETE` | `/api/auth/account/` | Yes | Delete the account and all its data |
 | `POST` | `/api/statements/upload/` | Yes | Upload a PDF and queue it for processing |
-| `GET` | `/api/statements/` | Yes | List statements with their transactions |
-| `GET` | `/api/statements/<id>/` | Yes | Retrieve one statement |
+| `GET` | `/api/statements/` | Yes | List statements |
+| `GET` | `/api/statements/<id>/` | Yes | Retrieve one statement with its transactions |
 | `GET` | `/api/statements/<id>/status/` | Yes | Check processing status |
 | `GET` | `/api/statements/<id>/file/` | Yes | Download the original PDF |
 | `DELETE` | `/api/statements/<id>/` | Yes | Delete one statement |
 | `DELETE` | `/api/statements/delete-all/` | Yes | Delete all of the user's statements |
 | `GET` | `/api/statements/analytics/` | Yes | AI evaluations of processed statements |
-| `GET` | `/api/analytics/` | Yes | Alias of the analytics endpoint |
 | `GET` | `/api/transactions/` | Yes | List, filter and search transactions |
 | `GET` | `/api/transactions/<id>/` | Yes | Retrieve one transaction |
-| `GET` | `/health/` | No | Health probe for the database and cache. Outside `/api/`, so no authentication, rate limits or usage tracking. `200` when healthy, `503` otherwise |
+| `GET` | `/health/` | No | Health probe for the database and cache. Outside `/api/`, so no authentication, rate limits or usage tracking. `200` with `{"status": "ok"}` when healthy, `503` otherwise |
 
 ## Related pages
 
-- [Getting started]({{ '/getting-started/' | relative_url }})
-- [Architecture]({{ '/architecture/' | relative_url }})
-- [Security]({{ '/security/' | relative_url }})
+- [Getting started](../getting-started/index.md)
+- [Features](../features/index.md)
+- [Configuration](../configuration/index.md)

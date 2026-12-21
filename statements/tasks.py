@@ -1,31 +1,87 @@
 import logging
+from datetime import timedelta
 
+import httpx2
 from celery import shared_task
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.db import OperationalError
+from django.db.models import Q
+from django.utils import timezone
 
 from .audit import record_audit_event
+from .email_utils import send_password_reset, send_registration_confirmation
 from .models import BankStatement
-from .services import process_pdf_statement_with_gemini
+from .services import TemporaryProcessingError, process_pdf_statement_with_gemini
 
 logger = logging.getLogger(__name__)
+
+# Mail tasks receive user IDs only. The links are created in the worker, so no
+# usable token ever sits in the message broker.
+EMAIL_TASK_OPTIONS = {
+    'autoretry_for': (OSError,),  # Includes smtplib.SMTPException.
+    'retry_backoff': 5,
+    'retry_kwargs': {'max_retries': 3},
+}
+
+
+@shared_task(**EMAIL_TASK_OPTIONS)
+def send_registration_confirmation_email_task(user_ids):
+    users = get_user_model().objects
+    for user in users.filter(
+        pk__in=user_ids, is_active=False, security_settings__email_confirmation_pending=True
+    ):
+        # Do not bother the owner of an existing account with links that
+        # cannot be used.
+        if not users.filter(email__iexact=user.email, is_active=True).exists():
+            send_registration_confirmation(user)
+
+
+@shared_task(**EMAIL_TASK_OPTIONS)
+def send_password_reset_email_task(user_id):
+    user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+    if user is not None:
+        send_password_reset(user)
+
+
+# Anything else would fail again in the same way and only cost money.
+TEMPORARY_ERRORS = (TemporaryProcessingError, httpx2.TransportError, OperationalError)
+
+
+def _mark_failed(statement, event_type, message, details):
+    BankStatement.objects.filter(pk=statement.pk).update(
+        processing_status='failed', processing_error=message, is_processed=False
+    )
+    record_audit_event(
+        event_type,
+        actor=statement.user,
+        target_type='statement',
+        target_id=statement.pk,
+        outcome='failure',
+        details=details,
+    )
 
 
 @shared_task(
     bind=True,
-    autoretry_for=(Exception,),
+    autoretry_for=TEMPORARY_ERRORS,
     retry_backoff=True,
     retry_jitter=True,
     retry_kwargs={'max_retries': 3},
+    soft_time_limit=settings.GEMINI_TIMEOUT_SECONDS + 60,
+    time_limit=settings.GEMINI_TIMEOUT_SECONDS + 120,
 )
 def process_statement_task(self, statement_id):
-    statement = BankStatement.objects.get(pk=statement_id)
-    if statement.processing_status == 'completed':
+    statement = BankStatement.objects.filter(pk=statement_id).first()
+    if statement is None or statement.processing_status == 'completed':
         return
 
     BankStatement.objects.filter(pk=statement_id).update(
         processing_status='processing',
         processing_error='',
+        processing_started_at=timezone.now(),
     )
-    statement.refresh_from_db()
     record_audit_event(
         'statement.processing.started',
         actor=statement.user,
@@ -37,25 +93,21 @@ def process_statement_task(self, statement_id):
     try:
         process_pdf_statement_with_gemini(statement)
     except Exception as error:
+        if not BankStatement.objects.filter(pk=statement_id).exists():
+            logger.info('Statement %s was deleted while it was processed.', statement_id)
+            return
+
         logger.exception('Statement processing failed for statement %s.', statement_id)
-        if self.request.retries >= self.max_retries:
-            BankStatement.objects.filter(pk=statement_id).update(
-                processing_status='failed',
-                processing_error='The file could not be processed.',
-                is_processed=False,
-            )
-            record_audit_event(
-                'statement.processing.failed',
-                actor=statement.user,
-                target_type='statement',
-                target_id=statement.pk,
-                outcome='failure',
-                details={
-                    'retry_count': self.request.retries,
-                    'error_type': type(error).__name__,
-                },
-            )
-        raise
+        temporary = isinstance(error, TEMPORARY_ERRORS)
+        if temporary and self.request.retries < self.max_retries:
+            raise
+        _mark_failed(
+            statement,
+            'statement.processing.failed',
+            'The file could not be processed.',
+            {'retry_count': self.request.retries, 'error_type': type(error).__name__},
+        )
+        return
 
     BankStatement.objects.filter(pk=statement_id).update(
         processing_status='completed',
@@ -67,4 +119,31 @@ def process_statement_task(self, statement_id):
         actor=statement.user,
         target_type='statement',
         target_id=statement.pk,
+        details={'skipped_transactions': statement.skipped_transactions},
     )
+
+
+@shared_task
+def fail_stuck_statements_task():
+    """Give up on statements whose worker or queue entry was lost."""
+    now = timezone.now()
+    stuck = BankStatement.objects.select_related('user').filter(
+        Q(
+            processing_status='processing',
+            processing_started_at__lt=now - timedelta(minutes=settings.STUCK_STATEMENT_MINUTES),
+        )
+        | Q(processing_status='processing', processing_started_at__isnull=True)
+        | Q(processing_status='pending', uploaded_at__lt=now - timedelta(days=1))
+    )
+    for statement in stuck:
+        _mark_failed(
+            statement,
+            'statement.processing.timed_out',
+            'Processing took too long. Please upload the file again.',
+            {'previous_status': statement.processing_status},
+        )
+
+
+@shared_task
+def delete_expired_data_task():
+    call_command('delete_expired_data')

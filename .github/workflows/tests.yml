@@ -1,0 +1,77 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, so newly published vulnerabilities are noticed without a push.
+    - cron: '12 5 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_USER: ci
+      POSTGRES_PASSWORD: ci
+      POSTGRES_DB: ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: pip install --require-hashes -r requirements.txt
+      - run: pip install ruff==0.14.* pip-audit==2.*
+      - name: Lint
+        run: ruff check .
+      - name: Missing migrations
+        run: python manage.py makemigrations --check --dry-run --settings statement_ai.settings_test
+      - name: Tests
+        run: python manage.py test
+      - name: Django deployment checks with production settings
+        env:
+          DEBUG: '0'
+          SECRET_KEY: ci-only-ci-only-ci-only-ci-only-ci-only-ci-only-0123456789
+          GEMINI_API_KEY: ci-only
+          REDIS_URL: redis://localhost:6379/1
+          ALLOWED_HOSTS: api.example.com
+          EMAIL_HOST: smtp.example.com
+          EMAIL_USE_TLS: '1'
+          DEFAULT_FROM_EMAIL: no-reply@example.com
+          PASSWORD_RESET_URL: https://app.example.com/reset/
+          REGISTRATION_CONFIRMATION_URL: https://app.example.com/confirm/
+        run: python manage.py check --deploy --fail-level WARNING
+      - name: Known vulnerabilities in dependencies
+        run: pip-audit --require-hashes -r requirements.txt
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: docker build -t statement-ai:ci .
+      - name: No secrets, no git history, no root
+        run: |
+          test "$(docker run --rm statement-ai:ci id -u)" != 0
+          docker run --rm statement-ai:ci sh -c '! ls -d /app/.env* /app/.git 2>/dev/null'

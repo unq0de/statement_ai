@@ -6,7 +6,11 @@ import sys
 
 def main():
     """Run administrative tasks."""
-    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'statement_ai.settings')
+    if sys.argv[1:2] == ['test']:
+        # Never run tests against the configured (possibly hosted) database.
+        os.environ['DJANGO_SETTINGS_MODULE'] = 'statement_ai.settings_test'
+    else:
+        os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'statement_ai.settings')
     try:
         from django.core.management import execute_from_command_line
     except ImportError as exc:

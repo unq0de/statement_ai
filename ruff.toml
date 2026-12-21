@@ -1,0 +1,15 @@
+target-version = "py313"
+line-length = 110
+extend-exclude = ["statements/migrations"]
+
+[lint]
+# Pyflakes, pycodestyle, bugbear, bandit, Django and datetime checks.
+select = ["E", "F", "W", "B", "S", "DJ", "DTZ"]
+# DJ001/DJ008: style only, changing them would need migrations or add noise.
+ignore = ["DJ001", "DJ008"]
+
+[lint.per-file-ignores]
+"statements/tests*" = ["S105", "S106", "S107", "S101", "E501"]
+"statements/tests/*" = ["S105", "S106", "S107", "S101", "E501"]
+"statement_ai/settings_test.py" = ["S105", "F405"]
+"tools/*" = ["E501"]

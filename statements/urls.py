@@ -1,37 +1,48 @@
 from django.urls import path
-from .views import (
+
+from .views.accounts import (
+    AccountDeleteView,
+    DataExportView,
     LoginView,
+    LogoutView,
+    PasswordResetConfirmView,
+    PasswordResetRequestView,
+    PasswordRevokingTokenRefreshView,
+    RegisterView,
+    RegistrationConfirmationRequestView,
+    RegistrationConfirmView,
+)
+from .views.statements import (
+    AnalyticsView,
+    StatementBulkDeleteView,
+    StatementDetailView,
+    StatementFileDownloadView,
+    StatementListView,
+    StatementProcessingStatusView,
+    StatementUploadView,
+    TransactionDetailView,
+    TransactionListView,
+)
+from .views.two_factor import (
     TwoFactorDisableView,
     TwoFactorEnableView,
     TwoFactorLoginView,
     TwoFactorRecoveryCodesView,
     TwoFactorSetupView,
     TwoFactorStatusView,
-    RegistrationConfirmView,
-    RegistrationConfirmationRequestView,
-    PasswordResetConfirmView,
-    PasswordResetRequestView,
-    PasswordRevokingTokenRefreshView,
-    RegisterView,
-    StatementListView,
-    StatementDetailView,
-    StatementUploadView,
-    StatementProcessingStatusView,
-    AnalyticsView,
-    TransactionListView,
-    TransactionDetailView,
-    StatementBulkDeleteView,
-    StatementFileDownloadView,
-    AccountDeleteView,
-    DataExportView,
 )
 
 urlpatterns = [
     # Auth
     path('auth/register/', RegisterView.as_view(), name='auth_register'),
     path('auth/register/confirm/', RegistrationConfirmView.as_view(), name='auth_register_confirm'),
-    path('auth/register/resend-confirmation/', RegistrationConfirmationRequestView.as_view(), name='auth_register_resend_confirmation'),
+    path(
+        'auth/register/resend-confirmation/',
+        RegistrationConfirmationRequestView.as_view(),
+        name='auth_register_resend_confirmation',
+    ),
     path('auth/login/', LoginView.as_view(), name='token_obtain_pair'),
+    path('auth/logout/', LogoutView.as_view(), name='auth_logout'),
     path('auth/login/2fa/', TwoFactorLoginView.as_view(), name='token_obtain_pair_2fa'),
     path('auth/2fa/', TwoFactorStatusView.as_view(), name='two_factor_status'),
     path('auth/2fa/setup/', TwoFactorSetupView.as_view(), name='two_factor_setup'),
@@ -47,7 +58,11 @@ urlpatterns = [
     # Statements
     path('statements/', StatementListView.as_view(), name='statement_list'),
     path('statements/upload/', StatementUploadView.as_view(), name='statement_upload'),
-    path('statements/<int:pk>/status/', StatementProcessingStatusView.as_view(), name='statement_processing_status'),
+    path(
+        'statements/<int:pk>/status/',
+        StatementProcessingStatusView.as_view(),
+        name='statement_processing_status',
+    ),
     path('statements/analytics/', AnalyticsView.as_view(), name='statement_analytics'),
     path('statements/delete-all/', StatementBulkDeleteView.as_view(), name='statement_bulk_delete'),
     path('statements/<int:pk>/', StatementDetailView.as_view(), name='statement_detail'),
@@ -56,7 +71,4 @@ urlpatterns = [
     # Transactions
     path('transactions/', TransactionListView.as_view(), name='transaction_list'),
     path('transactions/<int:pk>/', TransactionDetailView.as_view(), name='transaction_detail'),
-
-    # Compatibility aliases
-    path('analytics/', AnalyticsView.as_view(), name='analytics_alias'),
 ]

@@ -5,6 +5,7 @@ baseurl: "/statement_ai"
 theme: minima
 markdown: kramdown
 plugins:
+  - jekyll-relative-links
   - jekyll-feed
   - jekyll-seo-tag
 
