@@ -39,3 +39,6 @@ results.sarif
 # OS
 .DS_Store
 Thumbs.db
+# Local setup for the Tracer app (home network)
+tracer-lan.yml
+tracer-api.service
