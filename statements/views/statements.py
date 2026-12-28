@@ -158,7 +158,6 @@ class StatementListView(generics.ListAPIView):
         # The ID makes the order, and with it the paging, unambiguous.
         return queryset.order_by(ordering, '-id')
 
-
     def updated_since(self):
         value = query_datetime(self.request, 'updated_since')
         oldest = timezone.now() - timedelta(days=settings.DELETED_STATEMENT_RETENTION_DAYS)
