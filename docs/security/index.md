@@ -26,7 +26,7 @@ Encryption of the database and of the media volume at rest is up to your infrast
 
 Gemini reports the IBAN of a statement and, if printed, of the other side of each transaction. The API checks them, keeps an HMAC-SHA256 with `ACCOUNT_NUMBER_KEY` and, for own accounts, the last four characters, and drops the rest. A plain hash would not be enough, because valid IBANs can be tried one by one. The hash also contains the user ID, so equal numbers of different users cannot be linked.
 
-Valid IBANs in texts from Gemini and in names entered by the user are shortened to their last four characters before they are stored. Transactions stored before this rule existed are not changed, and the uploaded PDFs still contain the full numbers.
+IBANs in texts from Gemini, such as `payee_payer` and `description`, and in names entered by the user are shortened to their last four characters before they are stored. This includes numbers that look like an IBAN but have a wrong checksum, because Gemini may misread a digit. Other references of the same form may therefore be shortened too. Transactions stored before this rule existed are not changed, and the uploaded PDFs still contain the full numbers.
 
 ## Data isolation
 

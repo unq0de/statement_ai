@@ -24,8 +24,14 @@ IBAN_LENGTHS = {
 }
 
 # The start of a possible IBAN: country and check digits, maybe with separators.
-IBAN_START = re.compile(r'[A-Za-z]{2}[\s.-]?\d[\s.-]?\d')
-SEPARATORS = re.compile(r'[\s.-]')
+# These include the dashes and invisible characters that PDFs like to contain.
+SEPARATOR = r'[\s.\u00ad\u200b-\u200d\u2010-\u2015\u2060\ufeff-]'
+SEPARATORS = re.compile(SEPARATOR)
+IBAN_START = re.compile(rf'[A-Za-z]{{2}}{SEPARATOR}?\d{SEPARATOR}?\d')
+
+# Stricter, because without a valid checksum "No 12345…" would look the same.
+MISREAD_START = re.compile(r'(?:(?<![A-Za-z0-9])|(?<=IBAN))[A-Z]{2}[0-9]{2}')
+BLOCK = re.compile(rf'{SEPARATOR}*([A-Za-z0-9]+)')
 
 
 def normalize_iban(value):
@@ -48,7 +54,11 @@ def hash_iban(user_id, iban):
 
 
 def mask_ibans(text):
-    """Replace every valid IBAN in a text with its last four characters."""
+    """Replace every IBAN in a text with its last four characters."""
+    return _mask_misread_ibans(_mask_valid_ibans(text))
+
+
+def _mask_valid_ibans(text):
     parts, position = [], 0
     while (match := IBAN_START.search(text, position)) is not None:
         length = IBAN_LENGTHS.get(match.group()[:2].upper(), 0)
@@ -64,3 +74,48 @@ def mask_ibans(text):
             parts.append(f'{text[position:match.start()]}…{iban[-4:]}')
             position = end
     return ''.join(parts) + text[position:]
+
+
+def _mask_misread_ibans(text):
+    """One wrong digit makes the checksum fail, but the rest is still the number."""
+    parts, position = [], 0
+    for match in MISREAD_START.finditer(text):
+        if match.start() < position:
+            continue
+        end = _misread_iban_end(text, match)
+        if end is not None:
+            last4 = SEPARATORS.sub('', text[match.start():end])[-4:]
+            parts.append(f'{text[position:match.start()]}…{last4}')
+            position = end
+    return ''.join(parts) + text[position:]
+
+
+def _misread_iban_end(text, start):
+    """Where something that looks like an IBAN ends, or None if it does not.
+
+    Up to two characters may be missing or too many.
+    """
+    length = IBAN_LENGTHS.get(start.group()[:2])
+    if length is None:
+        return None
+    ends, position, count = {}, start.end(), 4
+    while (block := BLOCK.match(text, position)) is not None:
+        size = len(block.group(1))
+        if count + size > length + 2:
+            if not ends:  # Something else follows without a space.
+                ends[length] = block.start(1) + length - count
+            break
+        count += size
+        position = block.end()
+        if count >= length - 2:
+            ends[count] = position
+        if size < 3:  # Only the last block is this short. Dates are not blocks.
+            break
+    if not ends:
+        return None
+    end = ends[min(ends, key=lambda count: abs(count - length))]
+    number = SEPARATORS.sub('', text[start.end():end])
+    # ZZZ marks a SEPA creditor identifier, which is not an account number.
+    if number.startswith('ZZZ') or sum(map(str.isdigit, number)) < 0.68 * len(number):
+        return None
+    return end

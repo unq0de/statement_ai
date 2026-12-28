@@ -40,6 +40,35 @@ class IbanTests(SimpleTestCase):
         ):
             self.assertEqual(mask_ibans(text), expected)
 
+    def test_misread_ibans_are_masked_too(self):
+        for text, expected in (
+            ('To DE89370400440532013001 thanks', 'To …3001 thanks'),
+            ('Rent DE89 3704 0044 0532 0130 01 REWE 12', 'Rent …3001 REWE 12'),
+            ('DE89 37040044 0532013001 20260131', '…3001 20260131'),
+            ('IBANDE89370400440532013001REWE', 'IBAN…3001REWE'),
+            ('DE8937040044053201300, one digit short', '…1300, one digit short'),
+            ('DE893704004405320130011 one too many', '…0011 one too many'),
+            ('DE89 37O4 0O44 0532 0130 00', '…3000'),
+            ('GB29 NWBK 6016 1331 9268 18', '…6818'),
+            ('FR14 2004 1010 0505 0001 3M02 607', '…2607'),
+            ('NL06ABNA307986837', '…6837'),
+            (f'LU20 {IBAN_A}', 'LU20 …3000'),
+        ):
+            self.assertEqual(mask_ibans(text), expected)
+
+    def test_unusual_separators_do_not_hide_an_iban(self):
+        for separator in ('\u00a0', '\u2011', '\u200b', '-', '.', '  ', '\n'):
+            text = separator.join(('DE89', '3704', '0044', '0532', '0130', '00'))
+            self.assertEqual(mask_ibans(text), '…3000', repr(separator))
+
+    def test_other_references_stay_readable(self):
+        for text in (
+            'Creditor DE98ZZZ09999999999 1234', 'Creditor NL12ZZZ123456780000', 'Mandate RF18539007547034',
+            'Invoice No.1234567890123', 'Invoice No 1234567890123', 'Order AT12 2026-01-31 12345678',
+            'BE12 3456 7890 MARKT', 'DE12 REWE SAGT DANKE 1234', 'Card 4111 1111 1111 1111', 'ADE1237040044053201300155',
+        ):
+            self.assertEqual(mask_ibans(text), text)
+
     def test_hash_depends_on_key_and_user(self):
         first = hash_iban(1, IBAN_A)
         self.assertNotEqual(first, hash_iban(2, IBAN_A))
@@ -58,6 +87,17 @@ class AccountTestCase(TransactionTestCase):
 
 
 class AccountTests(AccountTestCase):
+    def test_transactions_only_keep_the_last_four_characters(self):
+        misread = 'DE89 3704 0044 0532 0130 01'
+        statement = self.read(rows=(
+            {**ROW, 'payee_payer': f'Jane {IBAN_B}', 'description': f'{"x" * 480} {IBAN_A}'},
+            {**ROW, 'payee_payer': f'Jane {misread}', 'description': f'Rent {misread} May'},
+        ))
+        self.assertEqual(
+            list(statement.transactions.order_by('id').values_list('payee_payer', 'description')),
+            [('Jane …6819', f'{"x" * 480} …3000'), ('Jane …3001', 'Rent …3001 May')],
+        )
+
     def test_accounts_are_created_and_recognized(self):
         first = self.read()
         again = self.read('DE89 3704 0044 0532 0130 00')
