@@ -375,6 +375,13 @@ class BankStatementListSerializer(serializers.ModelSerializer):
             'is_processed',
             'skipped_transactions',
             'ai_evaluation',
+            'period_start',
+            'period_end',
+            'opening_balance',
+            'closing_balance',
+            'balance_matches',
+            'currency',
+            'bank_name',
         ]
         read_only_fields = fields
 

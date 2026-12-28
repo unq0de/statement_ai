@@ -319,6 +319,53 @@ class GeminiOutputTests(GeminiTestCase):
         self.assertEqual(config.response_mime_type, 'application/json')
 
 
+DETAILS = {
+    'period_start': '2026-01-01', 'period_end': '2026-01-31', 'opening_balance': 100.1,
+    'closing_balance': 75.1, 'currency': 'EUR', 'bank_name': 'Test Bank',
+}
+
+
+class StatementDetailTests(GeminiTestCase):
+    def details(self, rows=(ROW, ROW), **changes):
+        statement = self.process(
+            {'ai_evaluation': '', 'transactions': list(rows), **DETAILS, **changes}
+        )
+        self.assertTrue(statement.is_processed)
+        return self.client.get(f'/api/statements/{statement.pk}/').data
+
+    def test_printed_details_are_stored(self):
+        data = self.details()
+        self.assertEqual({name: data[name] for name in DETAILS}, {
+            **DETAILS, 'opening_balance': '100.10', 'closing_balance': '75.10',
+        })
+        self.assertIs(data['balance_matches'], True)
+        self.assertIn('balance_matches', self.client.get('/api/statements/').data['results'][0])
+
+    def test_missing_transaction_is_noticed(self):
+        self.assertIs(self.details(rows=[ROW])['balance_matches'], False)
+        self.assertIs(self.details(rows=[ROW, {**ROW, 'date': 'x'}])['balance_matches'], False)
+
+    def test_unusable_values_become_null_without_failing(self):
+        for name, value in (
+            ('period_start', '01.01.2026'), ('period_end', 5), ('opening_balance', 'much'),
+            ('closing_balance', None), ('closing_balance', True), ('opening_balance', 1e15),
+            ('currency', '€'), ('currency', 'Euro'), ('bank_name', ''), ('bank_name', ['x']),
+        ):
+            with self.subTest(name=name, value=value):
+                data = self.details(**{name: value})
+                self.assertIsNone(data[name])
+                if 'balance' in name:
+                    self.assertIsNone(data['balance_matches'])
+        data = self.details(period_start='2026-02-01')
+        self.assertEqual((data['period_start'], data['period_end']), (None, None))
+        self.assertEqual(self.details(currency='eur')['currency'], 'EUR')
+
+    def test_answers_without_details_stay_valid(self):
+        statement = self.process({'ai_evaluation': '', 'transactions': [ROW]})
+        data = self.client.get(f'/api/statements/{statement.pk}/').data
+        self.assertTrue(all(data[name] is None for name in [*DETAILS, 'balance_matches']))
+
+
 class TaskTests(GeminiTestCase):
     def run_task(self, error):
         statement = self.statement()

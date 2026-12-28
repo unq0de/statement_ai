@@ -31,11 +31,13 @@ This page describes everything Statement AI does, and what it deliberately leave
 
 ## AI extraction
 
-**What Gemini extracts.** For each transaction: date, counterparty, description, signed amount, type and category. For each statement: a summary of at most three sentences. All texts are in English, whatever language the statement uses.
+**What Gemini extracts.** For each transaction: date, counterparty, description, signed amount, type and category. For each statement: a summary of at most three sentences and, if printed, the period, the balances, the currency and the bank. All texts are in English, whatever language the statement uses.
 
 **Fixed lists.** There are 15 categories and 8 transaction types, so results can be compared and grouped. Both lists are in the [transaction reference](../api-reference/transactions.md#transaction-fields).
 
 **Checked answers.** Every row is checked before it is stored. A row without a valid date, amount or type is skipped, and the statement reports how many were skipped in `skipped_transactions`. An unknown category becomes `Miscellaneous & Other`. Amounts are stored as exact decimals.
+
+**Check of the balances.** If the statement shows an opening and a closing balance, the API checks whether the transactions add up to the difference. `balance_matches` tells the user whether anything is missing.
 
 **Protection against hidden instructions.** Gemini is told to treat the PDF as data and to ignore instructions inside it. This lowers the risk but cannot rule it out, so clients should [treat AI texts as untrusted](../security/index.md#input-validation-and-gemini-output).
 

@@ -164,7 +164,14 @@ curl "http://localhost:8001/api/statements/?processed=true" \
       "error_code": null,
       "is_processed": true,
       "skipped_transactions": 0,
-      "ai_evaluation": "You had a stable month..."
+      "ai_evaluation": "You had a stable month...",
+      "period_start": "2026-10-01",
+      "period_end": "2026-10-31",
+      "opening_balance": "1520.00",
+      "closing_balance": "1311.45",
+      "balance_matches": true,
+      "currency": "EUR",
+      "bank_name": "Example Bank"
     }
   ]
 }
@@ -250,7 +257,14 @@ Nothing is aggregated and no ordering is applied. Statements that are pending, f
 | `is_processed` | boolean | `true` once processing finished successfully. |
 | `skipped_transactions` | integer | Rows Gemini returned that could not be used. |
 | `ai_evaluation` | string or null | Written by the AI, at most 2000 characters. It is based on the uploaded PDF, so treat it as untrusted text: escape it and do not turn links in it into clickable ones. |
+| `period_start`, `period_end` | date or null | The period printed on the statement. |
+| `opening_balance`, `closing_balance` | string or null | The printed balances, as decimals with two places. Negative if the account is overdrawn. |
+| `balance_matches` | boolean or null | `true` if the opening balance plus all transactions gives the closing balance. `false` means that something was missed or misread. `null` if a balance is missing. |
+| `currency` | string or null | Three-letter code, for example `EUR`. |
+| `bank_name` | string or null | Name of the bank. Untrusted text, like `ai_evaluation`. |
 | `transactions` | array | Detail endpoint only. See the [transaction fields](transactions.md#transaction-fields). |
+
+Values that are not printed, or that Gemini returned in an unusable form, are `null`. This includes all statements processed before these fields existed.
 
 ## Related pages
 

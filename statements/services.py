@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import time
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -13,7 +14,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 
 from .categories import carry_over_decisions, load_rules, normalize_name
-from .models import GeminiUsageRecord, Transaction
+from .models import BankStatement, GeminiUsageRecord, Transaction
 from .usage import lock_user
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,7 @@ ALLOWED_TYPES = tuple(value for value, _ in Transaction.TYPE_CHOICES)
 MAX_EVALUATION_LENGTH = 2000
 MAX_DESCRIPTION_LENGTH = 1000
 MAX_PAYEE_LENGTH = Transaction._meta.get_field('payee_payer').max_length
+MAX_BANK_NAME_LENGTH = BankStatement._meta.get_field('bank_name').max_length
 MAX_AMOUNT = Decimal('9999999999.99')  # Transaction.amount: 12 digits, 2 decimals.
 
 SYSTEM_INSTRUCTION = """
@@ -64,14 +66,29 @@ Rules:
    incoming payments (1500.00).
 7. "payee_payer" is the sender or recipient. "description" is a short
    explanation or the booking details.
+9. "period_start", "period_end", "opening_balance", "closing_balance",
+   "currency", "bank_name": copy them only if they are printed in the
+   statement, otherwise null. Never calculate, guess or derive them from the
+   transactions. Dates as YYYY-MM-DD, "currency" as the three-letter ISO code.
+   Balances are negative if the account is overdrawn or money is owed, for
+   example when marked with "S", "D", "Soll" or a minus sign.
 """.strip()
 
 RESPONSE_SCHEMA = {
     'type': 'object',
-    'required': ['is_bank_statement', 'ai_evaluation', 'transactions'],
+    'required': [
+        'is_bank_statement', 'ai_evaluation', 'period_start', 'period_end', 'opening_balance',
+        'closing_balance', 'currency', 'bank_name', 'transactions',
+    ],
     'properties': {
         'is_bank_statement': {'type': 'boolean'},
         'ai_evaluation': {'type': 'string'},
+        'period_start': {'type': ['string', 'null'], 'format': 'date'},
+        'period_end': {'type': ['string', 'null'], 'format': 'date'},
+        'opening_balance': {'type': ['number', 'null']},
+        'closing_balance': {'type': ['number', 'null']},
+        'currency': {'type': ['string', 'null']},
+        'bank_name': {'type': ['string', 'null']},
         'transactions': {
             'type': 'array',
             'items': {
@@ -232,14 +249,49 @@ def _parse_amount(value):
         raise ValueError('amount') from error
 
 
+def _parse_date(value):
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError('date') from error
+
+
+def _or_none(parse, value):
+    try:
+        return parse(value)
+    except ValueError:
+        return None
+
+
+def _read_details(data):
+    """Facts printed on the statement. Unusable values are dropped one by one."""
+    start = _or_none(_parse_date, data.get('period_start'))
+    end = _or_none(_parse_date, data.get('period_end'))
+    if start and end and start > end:
+        start = end = None
+    currency = _clean_text(data.get('currency'), 10).upper()
+    return {
+        'period_start': start,
+        'period_end': end,
+        'opening_balance': _or_none(_parse_amount, data.get('opening_balance')),
+        'closing_balance': _or_none(_parse_amount, data.get('closing_balance')),
+        'currency': currency if re.fullmatch('[A-Z]{3}', currency) else None,
+        'bank_name': _clean_text(data.get('bank_name'), MAX_BANK_NAME_LENGTH) or None,
+    }
+
+
+def _balance_matches(details, transactions):
+    opening, closing = details['opening_balance'], details['closing_balance']
+    if opening is None or closing is None:
+        return None
+    return opening + sum(row.amount for row in transactions) == closing
+
+
 def _build_transaction(statement, row, rules):
     """Raise ValueError naming the field that makes the row unusable."""
     if not isinstance(row, dict):
         raise ValueError('row')
-    try:
-        booked_on = date.fromisoformat(row.get('date'))
-    except (TypeError, ValueError) as error:
-        raise ValueError('date') from error
+    booked_on = _parse_date(row.get('date'))
 
     transaction_type = row.get('transaction_type')
     if transaction_type not in ALLOWED_TYPES:
@@ -291,7 +343,13 @@ def process_pdf_statement_with_gemini(statement):
         statement.ai_evaluation = _clean_text(data.get('ai_evaluation'), MAX_EVALUATION_LENGTH)
         statement.skipped_transactions = len(data['transactions']) - len(transactions)
         statement.is_processed = True
-        statement.save(update_fields=['ai_evaluation', 'skipped_transactions', 'is_processed'])
+        details = _read_details(data)
+        details['balance_matches'] = _balance_matches(details, transactions)
+        for name, value in details.items():
+            setattr(statement, name, value)
+        statement.save(
+            update_fields=['ai_evaluation', 'skipped_transactions', 'is_processed', *details]
+        )
         Transaction.objects.bulk_create(transactions)
 
     return statement

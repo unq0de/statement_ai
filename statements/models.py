@@ -59,6 +59,16 @@ class BankStatement(models.Model):
     # Rows in the AI answer that were unusable and therefore left out.
     skipped_transactions = models.PositiveIntegerField(default=0)
     ai_evaluation = models.TextField(blank=True, null=True)
+    # Printed on the statement. Null if it is missing there or unusable.
+    period_start = models.DateField(blank=True, null=True)
+    period_end = models.DateField(blank=True, null=True)
+    opening_balance = models.DecimalField(max_digits=12, decimal_places=2, blank=True, null=True)
+    closing_balance = models.DecimalField(max_digits=12, decimal_places=2, blank=True, null=True)
+    currency = models.CharField(max_length=3, blank=True, null=True)
+    bank_name = models.CharField(max_length=100, blank=True, null=True)
+    # Whether the transactions explain the difference between the balances.
+    # Null if a balance is missing.
+    balance_matches = models.BooleanField(blank=True, null=True)
 
     objects = BankStatementQuerySet.as_manager()
 
