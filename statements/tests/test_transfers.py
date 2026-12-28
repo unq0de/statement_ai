@@ -288,6 +288,22 @@ class DecisionTests(TransferTestCase):
         self.assertEqual((self.state(self.a), self.state(self.b)), (NORMAL, (False, 'user')))
         self.assertIsNone(self.get(self.a)['matched_transaction_id'])
 
+    def test_separate_decisions_survive_the_end_of_an_automatic_pair(self):
+        self.change(self.a, own_transfer=True)
+        self.change(self.b, own_transfer=True)
+        self.assert_matched(self.a, self.b)
+
+        self.change(self.a, own_transfer=False)
+
+        self.assertEqual((self.state(self.a), self.state(self.b)), ((False, 'user'), (True, 'user')))
+
+    def test_deleted_partner_of_a_confirmed_pair(self):
+        self.change(self.a, matched_transaction_id=self.get(self.b)['id'])
+        self.client.delete(f'/api/statements/{self.b.pk}/')
+        self.assertEqual(self.state(self.a), (True, 'user'))
+        other = self.account_b(IN)
+        self.assert_suggested(self.a, other)
+
     def test_true_keeps_an_existing_pair(self):
         self.change(self.a, matched_transaction_id=self.get(self.b)['id'])
         self.change(self.a, own_transfer=True)

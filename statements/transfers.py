@@ -41,13 +41,14 @@ class Row:
     date: date
     amount: Decimal
     transaction_type: str
-    stored: tuple  # own_transfer, own_transfer_source, matched_transaction_id
+    stored: tuple  # The same values as `result`, as they are in the database.
     # The own account named by the printed IBAN of the other side.
     target: int | None
     foreign: bool  # The printed IBAN belongs to nobody the user is known to be.
     own: bool = False
     source: str | None = None
     match: int | None = None
+    confirmed: bool = False
 
     @property
     def rejected(self):
@@ -55,7 +56,7 @@ class Row:
 
     @property
     def result(self):
-        return self.own, self.source, self.match
+        return self.own, self.source, self.match, self.confirmed
 
 
 def recalculate_transfers(user_id):
@@ -84,6 +85,7 @@ def _load_rows(user_id):
     for item in Transaction.objects.filter(statement__user=user_id).order_by('date', 'id').values(
         'id', 'statement_id', 'statement__account_id', 'date', 'amount', 'transaction_type', 'payee_payer',
         'counterparty_hash', 'own_transfer', 'own_transfer_source', 'matched_transaction_id',
+        'match_confirmed',
     ):
         number = item['counterparty_hash']
         target = accounts.get(number)
@@ -96,7 +98,10 @@ def _load_rows(user_id):
             date=item['date'],
             amount=item['amount'],
             transaction_type=item['transaction_type'],
-            stored=(item['own_transfer'], item['own_transfer_source'], item['matched_transaction_id']),
+            stored=(
+                item['own_transfer'], item['own_transfer_source'], item['matched_transaction_id'],
+                item['match_confirmed'],
+            ),
             target=target,
             foreign=number is not None and number not in accounts,
         )
@@ -110,8 +115,8 @@ def _load_rows(user_id):
 
     for row in rows.values():
         partner = rows.get(row.stored[2])
-        if partner is not None and row.source == partner.source == USER:
-            row.match = partner.id
+        if partner is not None and row.stored[3] and partner.stored[3]:
+            row.match, row.confirmed = partner.id, True
     return rows
 
 
@@ -202,11 +207,11 @@ def _save_rows(rows):
         [
             Transaction(
                 id=row.id, own_transfer=row.own, own_transfer_source=row.source,
-                matched_transaction_id=row.match,
+                matched_transaction_id=row.match, match_confirmed=row.confirmed,
             )
             for row in changed
         ],
-        ['own_transfer', 'own_transfer_source', 'matched_transaction'],
+        ['own_transfer', 'own_transfer_source', 'matched_transaction', 'match_confirmed'],
         batch_size=500,
     )
     return ids
@@ -232,10 +237,7 @@ def _save_suggestions(user_id, pairs):
 
 
 def _is_confirmed(transaction):
-    partner = transaction.matched_transaction
-    return (
-        partner is not None and transaction.own_transfer_source == partner.own_transfer_source == USER
-    )
+    return transaction.matched_transaction_id is not None and transaction.match_confirmed
 
 
 def _save_decision(transaction, own_transfer, match=None):
@@ -243,7 +245,10 @@ def _save_decision(transaction, own_transfer, match=None):
     transaction.own_transfer = bool(own_transfer)
     transaction.own_transfer_source = None if own_transfer is None else USER
     transaction.matched_transaction = match
-    transaction.save(update_fields=['own_transfer', 'own_transfer_source', 'matched_transaction'])
+    transaction.match_confirmed = match is not None
+    transaction.save(
+        update_fields=['own_transfer', 'own_transfer_source', 'matched_transaction', 'match_confirmed']
+    )
 
 
 def _release(transaction):

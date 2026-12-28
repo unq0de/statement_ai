@@ -1,6 +1,8 @@
 """Security regression tests for accounts, login, tokens and the admin."""
 
+import time
 from datetime import timedelta
+from threading import Event, Thread
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -9,7 +11,8 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
 from django.core.management import call_command
-from django.test import TestCase, override_settings
+from django.db import connection, transaction
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
@@ -428,6 +431,33 @@ class TokenLifecycleTests(AccountTestCase):
 
         self.assertGreaterEqual(OutstandingToken.objects.count(), 2)
         self.assertEqual(set(OutstandingToken.objects.values_list('token', flat=True)), {''})
+
+
+class ParallelRefreshTests(TransactionTestCase):
+    def test_refresh_during_a_password_change_does_not_deadlock(self):
+        cache.clear()
+        user = User.objects.create_user('alice', 'alice@example.com', PASSWORD)
+        login = APIClient().post('/api/auth/login/', {'username': 'alice', 'password': PASSWORD}).data
+        locked, results = Event(), []
+
+        def refresh():
+            locked.wait(5)
+            client = APIClient(raise_request_exception=False)
+            results.append(client.post('/api/auth/refresh/', {'refresh': login['refresh']}).status_code)
+            connection.close()
+
+        thread = Thread(target=refresh)
+        thread.start()
+        with transaction.atomic():
+            user = User.objects.select_for_update().get(pk=user.pk)
+            locked.set()
+            time.sleep(0.5)  # The refresh now holds everything it can get.
+            user.set_password('Another-Pass-987!')
+            user.save()
+        thread.join()
+
+        self.assertIn(results[0], (200, 401))
+        self.assertFalse(UserSession.objects.exists())
 
 
 class AdminLoginTests(AccountTestCase):

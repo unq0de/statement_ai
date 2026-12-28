@@ -39,6 +39,7 @@ from .sessions import (
 from .throttles import clear_failed_logins, record_failed_login
 from .tokens import email_confirmation_token_generator
 from .two_factor import create_login_challenge, get_security_settings, issue_token_pair
+from .usage import lock_user
 
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
@@ -223,6 +224,7 @@ class PasswordRevokingTokenRefreshSerializer(TokenRefreshSerializer):
             raise InvalidToken('Token is invalid or expired.')
 
         with transaction.atomic():
+            lock_user(user)
             if SESSION_CLAIM in refresh.payload:
                 session = continue_session(user, refresh.payload[SESSION_CLAIM])
                 if session is None:

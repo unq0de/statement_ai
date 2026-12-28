@@ -170,7 +170,7 @@ class Transaction(models.Model):
     category_edited = models.BooleanField(default=False)
     # See account_numbers.hash_iban(). Null if no number is printed.
     counterparty_hash = models.CharField(max_length=64, blank=True, null=True)
-    # The next four are set by transfers.py. The source 'user' marks a decision
+    # The next five are set by transfers.py. The source 'user' marks a decision
     # that is never changed automatically, also when own_transfer is False.
     own_transfer = models.BooleanField(default=False)
     own_transfer_source = models.CharField(
@@ -179,6 +179,9 @@ class Transaction(models.Model):
     matched_transaction = models.OneToOneField(
         'self', on_delete=models.SET_NULL, blank=True, null=True, related_name='+'
     )
+    # The user connected this pair. Unlike a pair found automatically it is never
+    # taken apart again.
+    match_confirmed = models.BooleanField(default=False)
     suggested_matches = models.ManyToManyField('self', blank=True)
 
     objects = TransactionQuerySet.as_manager()
@@ -198,6 +201,7 @@ class Transaction(models.Model):
             other.own_transfer = self.own_transfer
             other.own_transfer_source = 'user'
             other.matched_transaction_id = self.matched_transaction_id
+            other.match_confirmed = self.match_confirmed
 
 
 class OwnName(models.Model):

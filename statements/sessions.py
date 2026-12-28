@@ -48,8 +48,8 @@ def start_session(user, request=None, device_name=''):
 
 
 def continue_session(user, session_id):
-    """Extend a session. None if it has been ended. Call inside a transaction:
-    the row lock keeps a parallel logout from being overtaken."""
+    """Extend a session. None if it has been ended. Needs `lock_user`: a password
+    change locks the user first and the sessions second, so must this."""
     session = UserSession.objects.select_for_update().filter(user=user, pk=session_id).first()
     if session is not None:
         session.last_used_at = timezone.now()
