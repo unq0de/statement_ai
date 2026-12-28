@@ -89,8 +89,10 @@ Content-Type: application/json
 ```
 
 ```json
-{ "username": "alice", "password": "StrongPass123!" }
+{ "username": "alice", "password": "StrongPass123!", "device_name": "Alice's phone" }
 ```
+
+`device_name` is optional, at most 100 characters, and appears in the [list of sessions](#list-sessions). Without it the `User-Agent` header is used.
 
 `200 OK`:
 
@@ -129,6 +131,7 @@ Content-Type: application/json
 | `challenge` | string | Yes | From the login response. |
 | `code` | string | One of | Six-digit TOTP code. |
 | `recovery_code` | string | One of | A recovery code such as `A1B2C3D4-E5F6A7B8`. Works once. |
+| `device_name` | string | No | As for the login. Send it here, because the session starts with this request. |
 
 Send exactly one of `code` or `recovery_code`; sending both or neither returns `400`.
 
@@ -151,7 +154,11 @@ Content-Type: application/json
 { "refresh": "<refresh_token>" }
 ```
 
-`200 OK` returns `{"access": "<new_access_token>", "refresh": "<new_refresh_token>"}`. Each refresh token works once. `401` if the token was already used or logged out, is expired or malformed, belongs to an inactive or deleted user, was issued before a password change, or predates a 2FA enable or disable.
+`200 OK` returns `{"access": "<new_access_token>", "refresh": "<new_refresh_token>"}`. Store the new refresh token and use it next time.
+
+The old refresh token keeps working for 60 seconds. If the answer gets lost, repeat the request with the same token within that time. After that the old token is refused.
+
+Every refresh extends the login by `REFRESH_TOKEN_LIFETIME_DAYS` (30 days by default). `401` if the token was replaced more than 60 seconds ago, its session was ended, is expired or malformed, belongs to an inactive or deleted user, was issued before a password change, or predates a 2FA enable or disable.
 
 ## Log out
 
@@ -165,10 +172,47 @@ Send exactly one of these bodies:
 
 | Body | Effect |
 | --- | --- |
-| `{"refresh": "<refresh_token>"}` | Ends this session. The access token itself stays valid until it expires (at most 15 minutes), so the client should delete it. |
+| `{"refresh": "<refresh_token>"}` | Ends the session of this token immediately, including its access tokens. |
 | `{"all": true}` | Ends every session of the account immediately, including access tokens. |
 
 `200 OK`: `{"message": "You have been logged out."}`. `400` if the refresh token is invalid or belongs to someone else.
+
+## List sessions
+
+```http
+GET /api/auth/sessions/
+Authorization: Bearer <access_token>
+```
+
+Every login starts a session. Returns the active ones [page by page](index.md#conventions), most recently used first.
+
+```json
+{
+  "count": 1,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 7,
+      "device_name": "Alice's phone",
+      "created_at": "2026-11-03T12:00:00Z",
+      "last_used_at": "2026-11-05T08:15:00Z",
+      "current": true
+    }
+  ]
+}
+```
+
+`last_used_at` is the last login or token refresh, so it can be up to 15 minutes behind. `current` marks the session that sent the request. `device_name` comes from the client: treat it as untrusted text.
+
+## End a session
+
+```http
+DELETE /api/auth/sessions/<id>/
+Authorization: Bearer <access_token>
+```
+
+Ends one session immediately, including its access tokens. `200 OK`: `{"message": "The session has been ended."}`. `404` if it does not exist or belongs to someone else.
 
 ## Request a password reset
 

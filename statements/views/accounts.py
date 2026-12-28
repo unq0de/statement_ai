@@ -4,12 +4,12 @@ from django.contrib.auth.models import User
 from django.contrib.auth.tokens import default_token_generator
 from django.db import IntegrityError, transaction
 from django.db.models import F
+from django.utils import timezone
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
-from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from ..audit import record_audit_event
@@ -19,6 +19,7 @@ from ..models import (
     BankStatement,
     GeminiUsageRecord,
     UserSecuritySettings,
+    UserSession,
 )
 from ..serializers import (
     AccountDeleteSerializer,
@@ -30,7 +31,9 @@ from ..serializers import (
     RateLimitedTokenObtainPairSerializer,
     RegistrationConfirmSerializer,
     UserRegistrationSerializer,
+    UserSessionSerializer,
 )
+from ..sessions import SESSION_CLAIM, SessionRefreshToken, end_all_sessions
 from ..tasks import (
     send_password_reset_email_task,
     send_registration_confirmation_email_task,
@@ -195,9 +198,10 @@ class LogoutView(generics.GenericAPIView):
             UserSecuritySettings.objects.filter(user=request.user).update(
                 auth_version=F('auth_version') + 1
             )
+            end_all_sessions(request.user)
         else:
             try:
-                refresh = RefreshToken(serializer.validated_data['refresh'])
+                refresh = SessionRefreshToken(serializer.validated_data['refresh'])
             except TokenError:
                 refresh = None
             claim = jwt_api_settings.USER_ID_CLAIM
@@ -207,6 +211,10 @@ class LogoutView(generics.GenericAPIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             refresh.blacklist()
+            if SESSION_CLAIM in refresh.payload:
+                UserSession.objects.filter(
+                    user=request.user, pk=refresh.payload[SESSION_CLAIM]
+                ).delete()
 
         record_audit_event(
             'auth.logout',
@@ -217,6 +225,37 @@ class LogoutView(generics.GenericAPIView):
             details={'all_sessions': serializer.validated_data['all']},
         )
         return Response({'message': 'You have been logged out.'}, status=status.HTTP_200_OK)
+
+
+class SessionListView(generics.ListAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+    serializer_class = UserSessionSerializer
+
+    def get_queryset(self):
+        return UserSession.objects.filter(
+            user=self.request.user, expires_at__gt=timezone.now()
+        ).order_by('-last_used_at', '-id')
+
+
+class SessionDetailView(generics.DestroyAPIView):
+    """End one session. Its access tokens stop working at once."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return UserSession.objects.filter(user=self.request.user)
+
+    def delete(self, request, *args, **kwargs):
+        session = self.get_object()
+        record_audit_event(
+            'auth.session.ended',
+            request=request,
+            actor=request.user,
+            target_type='session',
+            target_id=session.pk,
+        )
+        session.delete()
+        return Response({'message': 'The session has been ended.'}, status=status.HTTP_200_OK)
 
 
 class PasswordResetRequestView(generics.GenericAPIView):
@@ -400,6 +439,9 @@ class DataExportView(generics.GenericAPIView):
                 }
                 for statement in statements
             ],
+            'sessions': UserSession.objects.filter(user=user).order_by('-id').values(
+                'id', 'device_name', 'created_at', 'last_used_at', 'expires_at'
+            ),
             'audit_events': AuditEvent.objects.filter(actor=user).values(
                 'created_at', 'event_type', 'outcome', 'target_type', 'target_id', 'details'
             ),

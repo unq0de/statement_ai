@@ -73,6 +73,7 @@ The `web` container runs gunicorn. These variables are read by the container sta
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `REFRESH_TOKEN_LIFETIME_DAYS` | `30` | A login ends after this many days without use, at least `1`. Every token refresh extends it. |
 | `PASSWORD_MIN_LENGTH` | `12` | Minimum password length. |
 | `PASSWORD_CHECK_USER_ATTRIBUTES` | `1` | Reject passwords too similar to the username or email. |
 | `PASSWORD_CHECK_COMMON` | `1` | Reject passwords on Django's common-password list. |
@@ -171,7 +172,8 @@ These can only be changed in the code:
 | Maximum upload size of 10 MB | `statements/views/statements.py` |
 | Maximum request size of 1 MB, 11 MB for uploads | `settings.py` |
 | Page size of 50, at most 200 | `statements/pagination.py` |
-| Access token lifetime of 15 minutes, refresh token lifetime of 1 day | `SIMPLE_JWT` in `settings.py` |
+| Access token lifetime of 15 minutes | `SIMPLE_JWT` in `settings.py` |
+| A token refresh can be repeated for 60 seconds | `REFRESH_TOKEN_GRACE_SECONDS` in `settings.py` |
 | Retries after temporary errors: 3, with exponential backoff and jitter | `statements/tasks.py` |
 | Statement counted as stuck: 60 minutes in processing, or 1 day in the queue | `settings.py`, `statements/tasks.py` |
 | Worker concurrency of 2 | `docker-compose.yml` |

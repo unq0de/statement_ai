@@ -188,6 +188,17 @@ class UserSecuritySettings(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class UserSession(models.Model):
+    """One login on one device. Its tokens carry the ID and end with the row."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='login_sessions')
+    device_name = models.CharField(max_length=100, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    # Set at login and at every token refresh, not at every request.
+    last_used_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField(db_index=True)
+
+
 class TwoFactorRecoveryCode(models.Model):
     user = models.ForeignKey(
         User,

@@ -6,7 +6,7 @@ permalink: /api-reference/
 
 This page covers what applies to every request. The endpoints themselves are described on four pages:
 
-- [Authentication](authentication.md): registration, login, 2FA, logout, password reset
+- [Authentication](authentication.md): registration, login, 2FA, logout, sessions, password reset
 - [Statements](statements.md): upload, status, list, download, delete, AI evaluations
 - [Transactions](transactions.md): list, search and read
 - [Account and privacy](account.md): data export and account deletion
@@ -31,9 +31,9 @@ Authorization: Bearer <access_token>
 | Token | Lifetime |
 | --- | --- |
 | Access token | 15 minutes |
-| Refresh token | 1 day, single use |
+| Refresh token | 30 days (`REFRESH_TOKEN_LIFETIME_DAYS`), replaced at every refresh |
 
-When the access token expires, call `POST /api/auth/refresh/`. It returns a new access token **and a new refresh token**; the old refresh token stops working, so store both. Tokens stop working earlier if the user logs out everywhere, changes or resets the password, or enables or disables two-factor authentication. A request without a valid token to a protected endpoint returns `401 Unauthorized`.
+When the access token expires, call `POST /api/auth/refresh/`. It returns a new access token **and a new refresh token**; the old refresh token stops working after 60 seconds, so store both. Tokens stop working earlier if the user ends the session, logs out everywhere, changes or resets the password, or enables or disables two-factor authentication. A request without a valid token to a protected endpoint returns `401 Unauthorized`.
 
 Send no `Authorization` header to the public endpoints. Most of them also answer `401` if the header contains an expired or revoked token.
 
@@ -95,6 +95,8 @@ Requests over a limit receive `429 Too Many Requests`, an `error` field and a `R
 | `POST` | `/api/auth/login/2fa/` | No | Complete a 2FA login with a TOTP or recovery code |
 | `POST` | `/api/auth/refresh/` | No | Exchange a refresh token for a new token pair |
 | `POST` | `/api/auth/logout/` | Yes | End this session or all sessions |
+| `GET` | `/api/auth/sessions/` | Yes | List active sessions |
+| `DELETE` | `/api/auth/sessions/<id>/` | Yes | End one session |
 | `POST` | `/api/auth/password-reset/` | No | Request a password reset email |
 | `POST` | `/api/auth/password-reset/confirm/` | No | Set a new password with a reset token |
 | `GET` | `/api/auth/2fa/` | Yes | Check 2FA status |

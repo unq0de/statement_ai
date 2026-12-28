@@ -11,6 +11,8 @@ from .views.accounts import (
     RegisterView,
     RegistrationConfirmationRequestView,
     RegistrationConfirmView,
+    SessionDetailView,
+    SessionListView,
 )
 from .views.statements import (
     AnalyticsView,
@@ -52,6 +54,8 @@ urlpatterns = [
     path('auth/password-reset/', PasswordResetRequestView.as_view(), name='password_reset_request'),
     path('auth/password-reset/confirm/', PasswordResetConfirmView.as_view(), name='password_reset_confirm'),
     path('auth/refresh/', PasswordRevokingTokenRefreshView.as_view(), name='token_refresh'),
+    path('auth/sessions/', SessionListView.as_view(), name='session_list'),
+    path('auth/sessions/<int:pk>/', SessionDetailView.as_view(), name='session_detail'),
     path('auth/account/', AccountDeleteView.as_view(), name='account_delete'),
     path('auth/export/', DataExportView.as_view(), name='data_export'),
 

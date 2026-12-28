@@ -402,10 +402,18 @@ if not DEBUG:
             'REGISTRATION_CONFIRMATION_URL must be an absolute HTTPS URL in production.'
         )
 
+# Every refresh extends the login by this time.
+REFRESH_TOKEN_LIFETIME_DAYS = int(os.environ.get('REFRESH_TOKEN_LIFETIME_DAYS') or 30)
+if REFRESH_TOKEN_LIFETIME_DAYS < 1:
+    raise RuntimeError('REFRESH_TOKEN_LIFETIME_DAYS must be at least 1.')
+# A refresh may be repeated for this long, in case the answer was lost.
+REFRESH_TOKEN_GRACE_SECONDS = 60
+
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
-    # Every refresh returns a new refresh token and invalidates the old one.
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=REFRESH_TOKEN_LIFETIME_DAYS),
+    # Every refresh returns a new refresh token and invalidates the old one after
+    # the grace period. See statements/sessions.py.
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True,
     'AUTH_HEADER_TYPES': ('Bearer',),

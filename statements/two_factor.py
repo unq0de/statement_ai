@@ -16,6 +16,7 @@ from .models import (
     TwoFactorRecoveryCode,
     UserSecuritySettings,
 )
+from .sessions import SESSION_CLAIM
 
 
 def get_security_settings(user, create=True):
@@ -126,9 +127,11 @@ def create_login_challenge(user, auth_version):
     return raw_challenge
 
 
-def issue_token_pair(user, auth_version):
+def issue_token_pair(user, auth_version, session=None):
     refresh = RefreshToken.for_user(user)
     refresh['auth_version'] = auth_version
+    if session is not None:
+        refresh[SESSION_CLAIM] = session.pk
     return {
         'refresh': str(refresh),
         'access': str(refresh.access_token),

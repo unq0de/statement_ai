@@ -54,7 +54,7 @@ Transactions are read-only.
 
 **Registration.** New accounts must confirm their email address. The link works once and expires after an hour. Users can request a new one. Accounts that are never confirmed are deleted after a week.
 
-**Login.** A login returns a short-lived access token and a refresh token that works once. Users can log out of one session or of all sessions. A password reset, and turning 2FA on or off, also ends all sessions.
+**Login.** A login returns a short-lived access token and a refresh token that is replaced every time it is used. A login lasts until it is unused for 30 days. If the answer to a refresh gets lost, it can be repeated for a minute. Users can see on which devices they are logged in, and end one session or all of them. A password reset, and turning 2FA on or off, also ends all sessions.
 
 **Passwords.** By default a password needs 12 characters and one special character, and must not be common, only digits, or similar to the username or email. Every rule can be configured. If the rules become stricter, users with a weaker password are asked to reset it at the next login.
 

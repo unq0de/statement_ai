@@ -119,6 +119,7 @@ statements/                      The application
 ├── tasks.py                     Processing, emails and scheduled jobs
 ├── signals.py                   File removal, token storage, end of confirmation
 ├── tokens.py                    Email confirmation tokens
+├── sessions.py                  Login sessions and the refresh grace period
 ├── admin_auth.py                Admin login with second factor
 ├── pagination.py                Page size
 ├── two_factor.py                TOTP, recovery codes, challenges, token issuing

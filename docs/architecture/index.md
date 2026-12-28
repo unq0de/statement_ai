@@ -48,7 +48,7 @@ Requests pass three custom middlewares before they reach a view:
 2. `APIUsageTrackingMiddleware` stores one `APIUsageRecord` per request under `/api/` unless tracking is disabled or the request was rate-limited.
 3. `APIRateLimitMiddleware` applies the global limit and the per-endpoint limit, and answers `429` before any view code runs. It also covers the admin login.
 
-Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT that also compares the token's `auth_version` with the user's current value. Every view requires authentication by default, and the public endpoints opt out explicitly. A project-wide exception handler in `statements/exceptions.py` shapes error responses; see the [API reference](../api-reference/index.md#errors).
+Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT that also compares the token's `auth_version` with the user's current value and checks that its session still exists. Every view requires authentication by default, and the public endpoints opt out explicitly. A project-wide exception handler in `statements/exceptions.py` shapes error responses; see the [API reference](../api-reference/index.md#errors).
 
 ## Data model
 
@@ -61,6 +61,7 @@ Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT 
 | `GeminiUsageRecord` | One row per Gemini call: model, success or failure, token counts, duration, error class. |
 | `AuditEvent` | Security and data-change events with actor, target, outcome and details. |
 | `UserSecuritySettings` | Per-user email confirmation state, 2FA flag, encrypted TOTP secrets, last used TOTP counter and `auth_version`. |
+| `UserSession` | One login on one device: device name, last use and expiry. All its tokens carry its ID and stop working when the row is deleted. |
 | `TwoFactorRecoveryCode` | Hashed recovery codes with a used timestamp. |
 | `TwoFactorLoginChallenge` | Hashed one-time login challenges with expiry and a failed-attempt counter. |
 

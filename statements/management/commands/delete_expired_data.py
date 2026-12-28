@@ -12,6 +12,7 @@ from statements.models import (
     BankStatement,
     GeminiUsageRecord,
     TwoFactorLoginChallenge,
+    UserSession,
 )
 from statements.signals import delete_stored_file
 
@@ -73,6 +74,7 @@ class Command(BaseCommand):
                 date_joined__lt=older_than(settings.UNCONFIRMED_ACCOUNT_RETENTION_DAYS),
             ),
             '2FA challenge(s)': TwoFactorLoginChallenge.objects.filter(expires_at__lt=now),
+            'expired session(s)': UserSession.objects.filter(expires_at__lt=now),
             'expired token(s)': OutstandingToken.objects.filter(expires_at__lt=now),
         }
 

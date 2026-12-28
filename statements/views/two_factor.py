@@ -23,6 +23,7 @@ from ..serializers import (
     TwoFactorLoginSerializer,
     TwoFactorSetupSerializer,
 )
+from ..sessions import end_all_sessions, start_session
 from ..throttles import two_factor_failures
 from ..two_factor import (
     consume_recovery_code,
@@ -190,6 +191,7 @@ class TwoFactorEnableView(generics.GenericAPIView):
             security_settings.pending_totp_expires_at = None
             security_settings.auth_version += 1
             security_settings.save()
+            end_all_sessions(request.user)
             recovery_codes = generate_recovery_codes(request.user)
             record_audit_event(
                 'auth.two_factor.enabled',
@@ -272,6 +274,7 @@ class TwoFactorDisableView(generics.GenericAPIView):
             security_settings.pending_totp_expires_at = None
             security_settings.auth_version += 1
             security_settings.save()
+            end_all_sessions(request.user)
             TwoFactorRecoveryCode.objects.filter(user=request.user).delete()
             TwoFactorLoginChallenge.objects.filter(
                 user=request.user, consumed_at__isnull=True
@@ -454,7 +457,11 @@ class TwoFactorLoginView(generics.GenericAPIView):
             challenge.consumed_at = now
             challenge.save(update_fields=['consumed_at'])
             token_pair = issue_token_pair(
-                challenge.user, security_settings.auth_version
+                challenge.user,
+                security_settings.auth_version,
+                start_session(
+                    challenge.user, request, serializer.validated_data.get('device_name', '')
+                ),
             )
             record_audit_event(
                 'auth.login.succeeded',

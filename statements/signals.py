@@ -8,6 +8,7 @@ from django.dispatch import receiver
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
 from .models import BankStatement, UserSecuritySettings
+from .sessions import end_all_sessions
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,16 @@ def drop_raw_refresh_token(sender, instance, **kwargs):
     would let anyone who can read the table log in as every active user.
     """
     instance.token = ''
+
+
+@receiver(post_save, sender=User)
+def end_sessions_after_password_change(sender, instance, created, **kwargs):
+    """The tokens are already invalid by then; this clears the list of sessions.
+
+    Django keeps the raw password on the instance only while it saves a new one.
+    """
+    if not created and instance._password is not None:
+        end_all_sessions(instance)
 
 
 @receiver(post_save, sender=User)

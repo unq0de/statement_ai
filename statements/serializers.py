@@ -17,10 +17,17 @@ from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
 from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from .audit import record_audit_event
-from .models import BankStatement, Transaction, UserSecuritySettings
+from .models import BankStatement, Transaction, UserSecuritySettings, UserSession
+from .sessions import (
+    DEVICE_NAME_LENGTH,
+    SESSION_CLAIM,
+    SessionRefreshToken,
+    continue_session,
+    start_session,
+)
 from .throttles import clear_failed_logins, record_failed_login
 from .tokens import email_confirmation_token_generator
-from .two_factor import create_login_challenge, get_security_settings
+from .two_factor import create_login_challenge, get_security_settings, issue_token_pair
 
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
@@ -96,25 +103,30 @@ class RegistrationConfirmSerializer(serializers.Serializer):
         return attrs
 
 
+class DeviceNameField(serializers.CharField):
+    """Shown in the list of sessions. Without it the User-Agent is used."""
+
+    def __init__(self, **kwargs):
+        super().__init__(
+            write_only=True, required=False, allow_blank=True, max_length=DEVICE_NAME_LENGTH, **kwargs
+        )
+
+
 class RateLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # Spaces are valid password characters; the reset form keeps them too.
         self.fields['password'].trim_whitespace = False
-
-    @classmethod
-    def get_token(cls, user):
-        token = super().get_token(user)
-        security_settings = get_security_settings(user)
-        token['auth_version'] = security_settings.auth_version
-        return token
+        self.fields['device_name'] = DeviceNameField()
 
     def validate(self, attrs):
         request = self.context.get('request')
         username = attrs.get('username', '')
 
         try:
-            token_pair = super().validate(attrs)
+            # Only checks the credentials. Tokens are issued below, once it is
+            # clear that this login needs no second factor.
+            super(TokenObtainPairSerializer, self).validate(attrs)
         except AuthenticationFailed:
             record_failed_login(request, username)
             record_audit_event(
@@ -168,10 +180,13 @@ class RateLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
             target_type='user',
             target_id=self.user.pk,
         )
-        return token_pair
+        session = start_session(self.user, request, attrs.get('device_name', ''))
+        return issue_token_pair(self.user, security_settings.auth_version, session)
 
 
 class PasswordRevokingTokenRefreshSerializer(TokenRefreshSerializer):
+    token_class = SessionRefreshToken
+
     def validate(self, attrs):
         try:
             refresh = self.token_class(attrs['refresh'])
@@ -196,7 +211,15 @@ class PasswordRevokingTokenRefreshSerializer(TokenRefreshSerializer):
         if token_version != current_version:
             raise InvalidToken('Token is invalid or expired.')
 
-        return super().validate(attrs)
+        with transaction.atomic():
+            if SESSION_CLAIM in refresh.payload:
+                session = continue_session(user, refresh.payload[SESSION_CLAIM])
+                if session is None:
+                    raise InvalidToken('Token is invalid or expired.')
+            else:  # Issued before sessions existed.
+                session = start_session(user, self.context.get('request'))
+            refresh.blacklist()
+            return issue_token_pair(user, current_version, session)
 
 
 class TwoFactorSetupSerializer(serializers.Serializer):
@@ -217,6 +240,7 @@ class TwoFactorLoginSerializer(serializers.Serializer):
     recovery_code = serializers.CharField(
         write_only=True, required=False, max_length=32
     )
+    device_name = DeviceNameField()
 
     def validate(self, attrs):
         if bool(attrs.get('code')) == bool(attrs.get('recovery_code')):
@@ -273,6 +297,20 @@ class LogoutSerializer(serializers.Serializer):
         if bool(attrs.get('refresh')) == attrs['all']:
             raise serializers.ValidationError('Provide exactly one of refresh or all.')
         return attrs
+
+
+class UserSessionSerializer(serializers.ModelSerializer):
+    # True for the session that sent this request.
+    current = serializers.SerializerMethodField()
+
+    class Meta:
+        model = UserSession
+        fields = ['id', 'device_name', 'created_at', 'last_used_at', 'current']
+        read_only_fields = fields
+
+    def get_current(self, session) -> bool:
+        token = getattr(self.context.get('request'), 'auth', None)
+        return token is not None and token.get(SESSION_CLAIM) == session.pk
 
 
 class AccountDeleteSerializer(serializers.Serializer):
