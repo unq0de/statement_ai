@@ -42,6 +42,7 @@ curl http://localhost:8001/api/auth/export/ \
     }
   ],
   "accounts": [],
+  "own_names": [],
   "category_rules": [],
   "sessions": [],
   "audit_events": [],
@@ -50,7 +51,7 @@ curl http://localhost:8001/api/auth/export/ \
 }
 ```
 
-The export covers the profile, statements, bank accounts, category rules, sessions, audit events and usage records. It does not include password hashes or two-factor secrets. Limited to 5 exports per hour.
+The export covers the profile, statements, bank accounts, own names, category rules, sessions, audit events and usage records. It does not include password hashes or two-factor secrets. Limited to 5 exports per hour.
 
 ## Delete the account
 

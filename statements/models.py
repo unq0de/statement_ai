@@ -126,7 +126,9 @@ class MonthlyUploadCount(models.Model):
 class TransactionQuerySet(models.QuerySet):
     def for_api(self):
         """Load what TransactionSerializer needs without a query per row."""
-        return self.select_related('statement')
+        return self.select_related('statement').prefetch_related(
+            models.Prefetch('suggested_matches', queryset=Transaction.objects.only('id').order_by('id'))
+        )
 
 
 class Transaction(models.Model):
@@ -140,6 +142,11 @@ class Transaction(models.Model):
         ('ATM_WITHDRAWAL', 'ATM Withdrawal'),
         ('FEE_CHARGE', 'Fee/Charge'),
     ]
+    OWN_TRANSFER_SOURCE_CHOICES = [
+        ('user', 'User'),
+        ('account_number', 'Account number'),
+        ('confirmed_name', 'Confirmed name'),
+    ]
 
     statement = models.ForeignKey(BankStatement, on_delete=models.CASCADE, related_name='transactions')
     date = models.DateField()
@@ -150,6 +157,18 @@ class Transaction(models.Model):
     category = models.CharField(max_length=60, default='Uncategorized')
     # Chosen by the user for this transaction, not by Gemini or a rule.
     category_edited = models.BooleanField(default=False)
+    # See account_numbers.hash_iban(). Null if no number is printed.
+    counterparty_hash = models.CharField(max_length=64, blank=True, null=True)
+    # The next four are set by transfers.py. The source 'user' marks a decision
+    # that is never changed automatically, also when own_transfer is False.
+    own_transfer = models.BooleanField(default=False)
+    own_transfer_source = models.CharField(
+        max_length=16, choices=OWN_TRANSFER_SOURCE_CHOICES, blank=True, null=True
+    )
+    matched_transaction = models.OneToOneField(
+        'self', on_delete=models.SET_NULL, blank=True, null=True, related_name='+'
+    )
+    suggested_matches = models.ManyToManyField('self', blank=True)
 
     objects = TransactionQuerySet.as_manager()
 
@@ -158,12 +177,31 @@ class Transaction(models.Model):
 
     @property
     def has_user_decision(self):
-        return self.category_edited
+        return self.category_edited or self.own_transfer_source == 'user'
 
     def copy_user_decisions_to(self, other):
         if self.category_edited:
             other.category = self.category
             other.category_edited = True
+        if self.own_transfer_source == 'user':
+            other.own_transfer = self.own_transfer
+            other.own_transfer_source = 'user'
+            other.matched_transaction_id = self.matched_transaction_id
+
+
+class OwnName(models.Model):
+    """A name the user confirmed as their own, so payments to it are transfers."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='own_names')
+    name = models.CharField(max_length=255)
+    # See categories.normalize_name().
+    name_key = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'name_key'], name='unique_own_name_per_user'),
+        ]
 
 
 class CategoryRule(models.Model):

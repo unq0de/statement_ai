@@ -8,7 +8,7 @@ This page covers what applies to every request. The endpoints themselves are des
 
 - [Authentication](authentication.md): registration, login, 2FA, logout, sessions, password reset
 - [Statements](statements.md): upload, status, retry, monthly usage, list, download, delete, AI evaluations
-- [Transactions](transactions.md): list, search, read and correct, category rules
+- [Transactions](transactions.md): list, search, read and correct, own transfers, category rules
 - [Bank accounts](accounts.md): list, add, rename and delete
 - [Account and privacy](account.md): data export and account deletion
 
@@ -69,13 +69,13 @@ Server errors never contain internal details; those are only in the log.
 | Status | Meaning |
 | --- | --- |
 | `200` | Success |
-| `201` | User or bank account created |
+| `201` | User, bank account or own name created |
 | `202` | Statement accepted for background processing |
 | `400` | Validation failed or input was rejected |
 | `401` | Missing, invalid, expired or revoked token; wrong credentials |
 | `404` | Not found, not yours, or the feature is unavailable (2FA turned off) |
 | `405` | Method not allowed on this route |
-| `409` | Conflict: 2FA is already enabled, the file or bank account already exists, or the statement cannot be processed again |
+| `409` | Conflict: 2FA is already enabled, the file, bank account or name already exists, the transaction is already matched, or the statement cannot be processed again |
 | `413` | The request body is too large (11 MB for uploads, 1 MB for everything else) |
 | `429` | A rate limit or the monthly processing limit was reached. The response has a `Retry-After` header. |
 | `500` | Unexpected server error |
@@ -122,7 +122,9 @@ Requests over a limit receive `429 Too Many Requests`, an `error` field and a `R
 | `GET`, `PATCH`, `DELETE` | `/api/accounts/<id>/` | Yes | Read, change or delete a bank account |
 | `GET` | `/api/transactions/` | Yes | List, filter and search transactions |
 | `GET` | `/api/transactions/<id>/` | Yes | Retrieve one transaction |
-| `PATCH` | `/api/transactions/<id>/` | Yes | Correct the category |
+| `PATCH` | `/api/transactions/<id>/` | Yes | Correct the category, decide about transfers |
+| `GET`, `POST` | `/api/own-names/` | Yes | List or confirm own names |
+| `DELETE` | `/api/own-names/<id>/` | Yes | Delete an own name |
 | `GET` | `/api/category-rules/` | Yes | List category rules |
 | `DELETE` | `/api/category-rules/<id>/` | Yes | Delete a category rule |
 | `GET` | `/health/` | No | Health probe for the database and cache. Outside `/api/`, so no authentication, rate limits or usage tracking. `200` with `{"status": "ok"}` when healthy, `503` otherwise |

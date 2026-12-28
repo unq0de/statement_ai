@@ -14,7 +14,7 @@ from rest_framework.views import APIView
 
 from ..audit import record_audit_event
 from ..models import Account, BankStatement, Transaction
-from ..query_params import query_id
+from ..query_params import query_bool, query_id
 from ..serializers import (
     BankStatementListSerializer,
     BankStatementSerializer,
@@ -24,6 +24,7 @@ from ..signals import delete_stored_file
 from ..tasks import (
     process_statement_task,
 )
+from ..transfers import delete_statements, recalculate_transfers
 from ..usage import (
     MonthlyLimitReached,
     count_statement,
@@ -125,9 +126,9 @@ class StatementListView(generics.ListAPIView):
     def get_queryset(self):
         queryset = BankStatement.objects.filter(user=self.request.user)
 
-        processed_value = self.request.query_params.get('processed')
-        if processed_value is not None:
-            queryset = queryset.filter(is_processed=processed_value.lower() in {'1', 'true', 'yes', 'on'})
+        processed = query_bool(self.request, 'processed')
+        if processed is not None:
+            queryset = queryset.filter(is_processed=processed)
 
         account_id = query_id(self.request, 'account_id')
         if account_id is not None:
@@ -164,6 +165,7 @@ class StatementDetailView(generics.RetrieveDestroyAPIView):
             BankStatement.objects.filter(pk=statement.pk).update(
                 account_id=account_id, account_edited=True
             )
+            recalculate_transfers(request.user.pk)
             record_audit_event(
                 'statement.account_changed',
                 request=request,
@@ -181,10 +183,12 @@ class StatementDetailView(generics.RetrieveDestroyAPIView):
             target_type='statement',
             target_id=instance.pk,
         )
-        instance.delete()
+        delete_statements(self.request.user.pk, BankStatement.objects.filter(pk=instance.pk))
 
     def delete(self, request, *args, **kwargs):
-        super().delete(request, *args, **kwargs)
+        with transaction.atomic():
+            lock_user(request.user)
+            super().delete(request, *args, **kwargs)
         return Response(
             {
                 "message": "Bank statement and all related transactions were deleted successfully."
@@ -385,8 +389,9 @@ class StatementBulkDeleteView(generics.GenericAPIView):
     def delete(self, request, *args, **kwargs):
 
         # Files are removed by a post_delete signal, transactions by cascade.
-        _, per_model = BankStatement.objects.filter(user=request.user).delete()
-        count = per_model.get(BankStatement._meta.label, 0)
+        with transaction.atomic():
+            lock_user(request.user)
+            count = delete_statements(request.user.pk, BankStatement.objects.filter(user=request.user))
 
         record_audit_event(
             'statement.bulk_deleted',

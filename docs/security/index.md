@@ -24,7 +24,7 @@ Encryption of the database and of the media volume at rest is up to your infrast
 
 ## Account numbers
 
-Gemini reports the IBAN of a statement. The API checks it, keeps the last four characters and an HMAC-SHA256 with `ACCOUNT_NUMBER_KEY`, and drops the rest. A plain hash would not be enough, because valid IBANs can be tried one by one. The hash also contains the user ID, so equal numbers of different users cannot be linked.
+Gemini reports the IBAN of a statement and, if printed, of the other side of each transaction. The API checks them, keeps an HMAC-SHA256 with `ACCOUNT_NUMBER_KEY` and, for own accounts, the last four characters, and drops the rest. A plain hash would not be enough, because valid IBANs can be tried one by one. The hash also contains the user ID, so equal numbers of different users cannot be linked.
 
 Valid IBANs in texts from Gemini and in names entered by the user are shortened to their last four characters before they are stored. Transactions stored before this rule existed are not changed, and the uploaded PDFs still contain the full numbers.
 
@@ -115,7 +115,7 @@ The cleanup command `delete_expired_data` is started daily by the `beat` contain
 
 Users can also erase data themselves. `DELETE /api/statements/<id>/` and `/api/statements/delete-all/` remove statements, and `DELETE /api/auth/account/` removes the user, statements, transactions and PDFs. Account deletion is a hard delete, not a soft delete. Usage records and audit events survive it with the user reference set to null.
 
-`GET /api/auth/export/` returns the user's profile, statements, bank accounts, category rules, sessions, audit events and usage records as JSON, which supports access and portability requests. It does not include password hashes or 2FA secrets.
+`GET /api/auth/export/` returns the user's profile, statements, bank accounts, own names, category rules, sessions, audit events and usage records as JSON, which supports access and portability requests. It does not include password hashes or 2FA secrets.
 
 ## Supabase
 

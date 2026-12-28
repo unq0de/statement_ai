@@ -58,6 +58,7 @@ Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT 
 | `Account` | A bank account of the user: name, last four characters and keyed hash of the IBAN. Statements keep existing without it. |
 | `MonthlyUploadCount` | Statements per user and month, without failed ones. Independent of whether the statements still exist. |
 | `Transaction` | One extracted transaction, belonging to a statement and deleted with it. |
+| `OwnName` | A name the user confirmed as their own. |
 | `CategoryRule` | The category a user wants for every transaction with a certain payee. Applied when a statement is stored. |
 | `APIUsageRecord` | One row per API request: route, method, status code, duration, request size. |
 | `GeminiUsageRecord` | One row per Gemini call: model, success or failure, token counts, duration, error class. |
@@ -68,6 +69,8 @@ Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT 
 | `TwoFactorLoginChallenge` | Hashed one-time login challenges with expiry and a failed-attempt counter. |
 
 Migrations are in `statements/migrations/`. Refresh-token revocation uses the tables of SimpleJWT's `token_blacklist` app; the tokens themselves are not stored. Migration `0009` adds a unique index, so one email address can belong to only one active account. Usage records and audit events keep their rows when a user is deleted; the user reference is set to null.
+
+Transfers between own accounts are calculated in `transfers.py`. It always looks at all transactions of the user and starts from scratch, keeping only decisions of the user, so the result does not depend on the order of uploads. It runs in the same database transaction as the change that triggers it, while the user row is locked.
 
 Two details about `Transaction`: `transaction_type` has Django `choices`, but those are not enforced by the database, and `category` is a plain text field (maximum 60 characters, default `Uncategorized`). `services.py` enforces both lists before anything is stored.
 

@@ -60,6 +60,8 @@ Users can correct the category of a transaction, for this one or for every trans
 
 Users can have several bank accounts. The API recognizes the account of a statement by its IBAN and creates unknown accounts by itself. Users can rename accounts, add them by hand, assign statements themselves, and filter statements and transactions by account. Deleting an account keeps its statements. Only the last four characters of the number are kept.
 
+**Transfers between own accounts.** Money moved from one own account to another is not spending. The API recognizes this by the printed IBAN of the other side or by a name the user confirmed as their own, and connects both sides. Transactions that only have the same amount and a similar date are suggested; the user decides, and the decision is final. See the [rules](../api-reference/transactions.md#transfers-between-own-accounts).
+
 ## Accounts and security
 
 **Registration.** New accounts must confirm their email address. The link works once and expires after an hour. Users can request a new one. Accounts that are never confirmed are deleted after a week.

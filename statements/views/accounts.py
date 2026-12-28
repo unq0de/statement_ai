@@ -20,6 +20,7 @@ from ..models import (
     BankStatement,
     CategoryRule,
     GeminiUsageRecord,
+    OwnName,
     Transaction,
     UserSecuritySettings,
     UserSession,
@@ -445,6 +446,7 @@ class DataExportView(generics.GenericAPIView):
             'accounts': Account.objects.filter(user=user).order_by('id').values(
                 'id', 'name', 'last4', 'created_at'
             ),
+            'own_names': OwnName.objects.filter(user=user).order_by('id').values('id', 'name', 'created_at'),
             'category_rules': CategoryRule.objects.filter(user=user).order_by('id').values(
                 'id', 'payee', 'category', 'created_at'
             ),

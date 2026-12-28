@@ -7,6 +7,7 @@ from ..account_numbers import hash_iban
 from ..audit import record_audit_event
 from ..models import Account, BankStatement
 from ..serializers import AccountSerializer
+from ..transfers import recalculate_transfers
 from ..usage import lock_user
 
 
@@ -32,6 +33,8 @@ def _save_account(request, serializer):
 
     created = serializer.instance is None
     account = serializer.save(user=request.user)
+    if iban:
+        recalculate_transfers(request.user.pk)
     record_audit_event(
         'account_record.created' if created else 'account_record.updated',
         request=request,
@@ -88,6 +91,7 @@ class AccountDetailView(generics.RetrieveAPIView):
             )
             BankStatement.objects.filter(account=account).update(account=None)
             account.delete()
+            recalculate_transfers(request.user.pk)
         return Response(
             {'message': 'The account has been deleted. Its statements were kept.'},
             status=status.HTTP_200_OK,

@@ -13,10 +13,11 @@ from google import genai as google_genai
 from google.genai import errors as genai_errors
 from google.genai import types
 
-from .account_numbers import mask_ibans, normalize_iban
+from .account_numbers import hash_iban, mask_ibans, normalize_iban
 from .accounts import account_for_iban
 from .categories import carry_over_decisions, load_rules, normalize_name
 from .models import BankStatement, GeminiUsageRecord, Transaction
+from .transfers import recalculate_transfers, statements_connected_to
 from .usage import lock_user
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,8 @@ Rules:
 10. "account_iban": the IBAN of the account the statement belongs to, only if
    it is printed in full, otherwise null. Never the IBAN of a counterparty or
    of the bank itself.
+11. "counterparty_iban" of a transaction: the IBAN of its sender or recipient,
+   only if it is printed in full for this transaction, otherwise null.
 """.strip()
 
 RESPONSE_SCHEMA = {
@@ -100,12 +103,14 @@ RESPONSE_SCHEMA = {
             'items': {
                 'type': 'object',
                 'required': [
-                    'date', 'amount', 'payee_payer', 'description', 'transaction_type', 'category',
+                    'date', 'amount', 'payee_payer', 'counterparty_iban', 'description',
+                    'transaction_type', 'category',
                 ],
                 'properties': {
                     'date': {'type': 'string', 'format': 'date'},
                     'amount': {'type': 'number'},
                     'payee_payer': {'type': 'string'},
+                    'counterparty_iban': {'type': ['string', 'null']},
                     'description': {'type': 'string'},
                     'transaction_type': {'type': 'string', 'enum': list(ALLOWED_TYPES)},
                     'category': {'type': 'string', 'enum': list(ALLOWED_CATEGORIES)},
@@ -307,6 +312,7 @@ def _build_transaction(statement, row, rules):
         raise ValueError('transaction_type')
 
     payee = _clean_text(row.get('payee_payer'), MAX_PAYEE_LENGTH)
+    counterparty = normalize_iban(row.get('counterparty_iban'))
     category = row.get('category')
     if category not in ALLOWED_CATEGORIES:
         category = DEFAULT_CATEGORY
@@ -315,6 +321,7 @@ def _build_transaction(statement, row, rules):
         date=booked_on,
         amount=_parse_amount(row.get('amount')),
         payee_payer=payee,
+        counterparty_hash=hash_iban(statement.user_id, counterparty) if counterparty else None,
         description=_clean_text(row.get('description'), MAX_DESCRIPTION_LENGTH),
         transaction_type=transaction_type,
         category=rules.get(normalize_name(payee), category) if payee else category,
@@ -358,6 +365,7 @@ def process_pdf_statement_with_gemini(statement):
         lock_user(statement.user_id)
         transactions = _build_transactions(statement, data['transactions'])
         carry_over_decisions(Transaction.objects.filter(statement=statement), transactions)
+        connected = statements_connected_to(BankStatement.objects.filter(pk=statement.pk))
         Transaction.objects.filter(statement=statement).delete()
         statement.ai_evaluation = _clean_text(data.get('ai_evaluation'), MAX_EVALUATION_LENGTH)
         statement.skipped_transactions = len(data['transactions']) - len(transactions)
@@ -371,5 +379,10 @@ def process_pdf_statement_with_gemini(statement):
         )
         _assign_account(statement, normalize_iban(data.get('account_iban')))
         Transaction.objects.bulk_create(transactions)
+        for row in transactions:
+            if row.matched_transaction_id is not None:  # Carried over.
+                Transaction.objects.filter(pk=row.matched_transaction_id).update(matched_transaction=row)
+        BankStatement.objects.filter(pk__in=connected).update()
+        recalculate_transfers(statement.user_id)
 
     return statement

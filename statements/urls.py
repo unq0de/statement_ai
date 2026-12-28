@@ -15,6 +15,7 @@ from .views.accounts import (
     SessionListView,
 )
 from .views.bank_accounts import AccountDetailView, AccountListView
+from .views.own_names import OwnNameDetailView, OwnNameListView
 from .views.statements import (
     AnalyticsView,
     StatementBulkDeleteView,
@@ -89,6 +90,8 @@ urlpatterns = [
     # Transactions
     path('transactions/', TransactionListView.as_view(), name='transaction_list'),
     path('transactions/<int:pk>/', TransactionDetailView.as_view(), name='transaction_detail'),
+    path('own-names/', OwnNameListView.as_view(), name='own_name_list'),
+    path('own-names/<int:pk>/', OwnNameDetailView.as_view(), name='own_name_detail'),
     path('category-rules/', CategoryRuleListView.as_view(), name='category_rule_list'),
     path('category-rules/<int:pk>/', CategoryRuleDetailView.as_view(), name='category_rule_detail'),
 ]

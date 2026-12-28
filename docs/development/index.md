@@ -67,6 +67,7 @@ The tests cover:
 - malformed AI output, timeouts and stuck jobs
 - duplicates, retries and the monthly usage
 - corrected categories and what survives processing again
+- account numbers, own accounts and transfers between them
 - production settings that must stop the start
 
 ## Test PDFs
@@ -114,7 +115,7 @@ statement_ai/                    Django project
 └── wsgi.py
 statements/                      The application
 ├── models.py                    Statements, transactions, usage, audit and 2FA models
-├── views/                       API views: accounts (login), bank_accounts, two_factor, statements, transactions, health
+├── views/                       API views: accounts (login), bank_accounts, own_names, two_factor, statements, transactions, health
 ├── query_params.py              Checked query parameters
 ├── urls.py                      Route table for /api/
 ├── serializers.py               Serializers, login and refresh logic
@@ -122,6 +123,7 @@ statements/                      The application
 ├── account_numbers.py           IBAN check, keyed hash and masking
 ├── accounts.py                  Finds or creates the account of a statement
 ├── categories.py                Corrected categories and rules per payee
+├── transfers.py                 Transfers between own accounts
 ├── tasks.py                     Processing, emails and scheduled jobs
 ├── signals.py                   File removal, token storage, end of confirmation
 ├── tokens.py                    Email confirmation tokens

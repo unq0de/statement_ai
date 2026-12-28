@@ -19,3 +19,8 @@ def query_id(request, name):
     if not value.isascii() or not value.isdigit() or int(value[:20]) > MAX_ID:
         raise ValidationError({name: ['A valid ID is required.']})
     return int(value)
+
+
+def query_bool(request, name):
+    value = request.query_params.get(name)
+    return None if value is None else value.lower() in {'1', 'true', 'yes', 'on'}

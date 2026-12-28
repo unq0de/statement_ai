@@ -22,6 +22,7 @@ from .models import (
     Account,
     BankStatement,
     CategoryRule,
+    OwnName,
     Transaction,
     UserSecuritySettings,
     UserSession,
@@ -351,6 +352,8 @@ class AccountSerializer(serializers.ModelSerializer):
 class TransactionSerializer(serializers.ModelSerializer):
     statement_id = serializers.IntegerField(read_only=True)
     account_id = serializers.IntegerField(source='statement.account_id', read_only=True, allow_null=True)
+    matched_transaction_id = serializers.IntegerField(read_only=True, allow_null=True)
+    suggested_match_ids = serializers.SerializerMethodField()
 
     class Meta:
         model = Transaction
@@ -365,7 +368,14 @@ class TransactionSerializer(serializers.ModelSerializer):
             'transaction_type',
             'category',
             'category_edited',
+            'own_transfer',
+            'own_transfer_source',
+            'matched_transaction_id',
+            'suggested_match_ids',
         ]
+
+    def get_suggested_match_ids(self, transaction) -> list[int]:
+        return [match.pk for match in transaction.suggested_matches.all()]
 
 
 class TransactionUpdateSerializer(serializers.Serializer):
@@ -374,6 +384,11 @@ class TransactionUpdateSerializer(serializers.Serializer):
     category = serializers.ChoiceField(choices=ALLOWED_CATEGORIES, required=False)
     # Also change the other transactions of the payee, now and in the future.
     apply_to_payee = serializers.BooleanField(default=False)
+    # Null returns to the automatic rules.
+    own_transfer = serializers.BooleanField(required=False, allow_null=True)
+    matched_transaction_id = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=MAX_ID
+    )
 
     def validate(self, attrs):
         if not set(attrs) - {'apply_to_payee'}:
@@ -383,7 +398,21 @@ class TransactionUpdateSerializer(serializers.Serializer):
                 raise serializers.ValidationError({'apply_to_payee': ['Only possible with a category.']})
             if not self.context['transaction'].payee_payer:
                 raise serializers.ValidationError({'apply_to_payee': ['This transaction has no payee.']})
+        if attrs.get('matched_transaction_id') is not None and not attrs.get('own_transfer', True):
+            raise serializers.ValidationError(
+                {'matched_transaction_id': ['Only possible for an own transfer.']}
+            )
         return attrs
+
+
+class OwnNameSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = OwnName
+        fields = ['id', 'name', 'created_at']
+        read_only_fields = ['id', 'created_at']
+
+    def validate_name(self, value):
+        return mask_ibans(value)
 
 
 class CategoryRuleSerializer(serializers.ModelSerializer):
