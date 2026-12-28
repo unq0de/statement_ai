@@ -28,7 +28,7 @@ For switches, `1`, `true`, `yes` and `on` mean on. Any other value means off.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AI_PROVIDER` | `gemini` | Which AI reads the statements: `gemini` (Google) or `mistral`. Applies to the whole server. There is no automatic change to the other one. |
-| `AI_TIMEOUT_SECONDS` | `180` | Gives up on a statement after this time. Formerly `GEMINI_TIMEOUT_SECONDS`, which still works. |
+| `AI_TIMEOUT_SECONDS` | `180`, with Mistral `600` | Gives up on a statement after this time, at most `3000`. Long statements take longer: raise it if they fail with `timeout`. Formerly `GEMINI_TIMEOUT_SECONDS`, which still works. |
 | `AI_MONTHLY_LIMIT_PER_USER` | `0` | Statements per user and calendar month (UTC). `0` means no limit. Deleting statements does not reset the count; statements that fail are not counted. Formerly `GEMINI_MONTHLY_LIMIT_PER_USER`, which still works. |
 
 ### Gemini

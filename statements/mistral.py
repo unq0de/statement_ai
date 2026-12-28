@@ -45,7 +45,7 @@ def request_extraction(statement, pdf_bytes):
 def _get_client():
     return httpx2.Client(
         base_url=settings.MISTRAL_BASE_URL,
-        headers={'Authorization': f'Bearer {settings.MISTRAL_API_KEY}'},
+        headers={'Authorization': f'Bearer {settings.MISTRAL_API_KEY.strip()}'},
     )
 
 
@@ -59,6 +59,7 @@ def _recognize_text(client, statement, pdf_bytes, deadline):
                 'document_url': f'data:application/pdf;base64,{encoded}',
             },
             'include_image_base64': False,
+            'include_blocks': True,
         })
     except RequestRefused as error:
         if looks_encrypted(pdf_bytes):
@@ -107,6 +108,8 @@ def _extract_data(client, statement, text, deadline):
         raise StatementProcessingError(
             'Mistral returned an unexpected structure.', 'invalid_ai_answer'
         ) from error
+    if finish_reason == 'error':
+        raise TemporaryProcessingError('Mistral stopped with an error.', 'ai_unavailable')
     # A cut-off answer would silently lack transactions.
     if finish_reason not in (None, 'stop'):
         raise StatementProcessingError('The answer of Mistral is incomplete.', 'invalid_ai_answer')

@@ -80,6 +80,7 @@ class MistralTests(MistralTestCase):
         ocr, extraction = self.bodies()
         prefix, encoded = ocr['document']['document_url'].split(',')
         self.assertEqual((prefix, base64.b64decode(encoded)), ('data:application/pdf;base64', PDF))
+        self.assertIs(ocr['include_blocks'], True)  # Blank pages are recognized by them.
         self.assertEqual((extraction['temperature'], extraction['top_p']), (0, 1))
         self.assertEqual(extraction['response_format']['type'], 'json_schema')
 
@@ -164,6 +165,7 @@ class MistralFailureTests(MistralTestCase):
             ('not json', ['<html>'], 'invalid_ai_answer', 1),
             ('list', [[]], 'invalid_ai_answer', 1),
             ('chat refused', [OCR, (400, refused)], 'ai_unavailable', 2),
+            ('failed answer', [OCR, chat('', finish_reason='error')] * 4, 'ai_unavailable', 8),
             ('cut off', [OCR, chat(finish_reason='length')], 'invalid_ai_answer', 2),
             ('no choices', [OCR, {'choices': []}], 'invalid_ai_answer', 2),
             ('empty', [OCR, chat('')], 'invalid_ai_answer', 2),
@@ -185,6 +187,11 @@ class MistralFailureTests(MistralTestCase):
     def test_temporary_failure_is_repeated(self):
         statement = self.run_task((503, {}), OCR, (429, {}), OCR, chat())
         self.assertEqual(statement.processing_status, 'completed')
+
+    def test_spaces_around_the_key_do_no_harm(self):
+        with override_settings(MISTRAL_API_KEY=f' {KEY}\n'):
+            self.assertEqual(self.run_task(OCR, chat()).processing_status, 'completed')
+        self.assertEqual(self.requests[0].headers['Authorization'], f'Bearer {KEY}')
 
     def test_missing_key(self):
         with override_settings(MISTRAL_API_KEY=''):

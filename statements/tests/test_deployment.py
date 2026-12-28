@@ -102,6 +102,19 @@ class ProductionSettingsTests(SimpleTestCase):
         new = {'AI_MONTHLY_LIMIT_PER_USER': '0', 'AI_TIMEOUT_SECONDS': '60'}
         self.assertEqual(self.values(*names, **old, **new), dict(zip(names, (0, 60), strict=True)))
 
+    def test_mistral_gets_more_time(self):
+        mistral = {'AI_PROVIDER': 'mistral', 'MISTRAL_API_KEY': 'key'}
+        for changes, expected in (
+            ({}, 180), (mistral, 600), ({**mistral, 'AI_TIMEOUT_SECONDS': ''}, 600),
+            ({**mistral, 'AI_TIMEOUT_SECONDS': '90'}, 90),
+        ):
+            with self.subTest(changes):
+                values = self.values('AI_TIMEOUT_SECONDS', 'STUCK_STATEMENT_MINUTES', **changes)
+                self.assertEqual(values['AI_TIMEOUT_SECONDS'], expected)
+                self.assertLess(expected + 120, values['STUCK_STATEMENT_MINUTES'] * 60)
+        self.assertNotEqual(self.load(AI_TIMEOUT_SECONDS='3500').returncode, 0)
+        self.assertNotEqual(self.load(AI_TIMEOUT_SECONDS='-5').returncode, 0)
+
     def test_forwarded_protocol_is_only_trusted_behind_a_proxy(self):
         self.assertIsNone(self.values('SECURE_PROXY_SSL_HEADER', NUM_PROXIES='0')['SECURE_PROXY_SSL_HEADER'])
 
