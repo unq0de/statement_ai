@@ -48,7 +48,7 @@ def count_statement(statement):
     """Count a statement for this month. Needs `lock_user`; does not save."""
     month = get_current_month_window()[0].date()
     usage, _ = MonthlyUploadCount.objects.get_or_create(user=statement.user, month=month)
-    limit = settings.GEMINI_MONTHLY_LIMIT_PER_USER
+    limit = settings.AI_MONTHLY_LIMIT_PER_USER
     if limit and usage.count >= limit:
         raise MonthlyLimitReached(limit, usage.count)
     MonthlyUploadCount.objects.filter(pk=usage.pk).update(count=F('count') + 1)
@@ -75,7 +75,7 @@ def get_monthly_usage(user):
     month_start, next_month = get_current_month_window()
     row = MonthlyUploadCount.objects.filter(user=user, month=month_start.date()).first()
     used = row.count if row else 0
-    limit = settings.GEMINI_MONTHLY_LIMIT_PER_USER or None
+    limit = settings.AI_MONTHLY_LIMIT_PER_USER or None
     return {
         'limit': limit,
         'used': used,

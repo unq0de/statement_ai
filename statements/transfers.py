@@ -90,7 +90,7 @@ def _load_rows(user_id):
         number = item['counterparty_hash']
         target = accounts.get(number)
         if target is not None and target == item['statement__account_id']:
-            target = None  # Gemini took the number of the statement itself.
+            target = None  # The AI took the number of the statement itself.
         row = Row(
             id=item['id'],
             statement_id=item['statement_id'],

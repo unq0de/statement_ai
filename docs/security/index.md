@@ -17,16 +17,16 @@ This page describes how Statement AI protects financial data, and where the limi
 | Uploaded PDFs | `media/` volume (`media_data` in Compose) | Stored unencrypted by the application under `statements/YYYY/MM/` with random names. The original filename is not kept. |
 | TOTP secrets | PostgreSQL | Encrypted with Fernet using `TWO_FACTOR_ENCRYPTION_KEY`. |
 | Recovery codes and login challenges | PostgreSQL | Only hashes are stored: HMAC-SHA256 for recovery codes, SHA-256 for challenges. |
-| API usage, Gemini usage, audit events | PostgreSQL | No request bodies, query strings, IP addresses or PDF content. |
+| API usage, AI usage, audit events | PostgreSQL | No request bodies, query strings, IP addresses or PDF content. |
 | Rate-limit and failed-login counters | Redis cache | Keyed by HMAC digests, not by raw IP addresses, usernames or emails. |
 
 Encryption of the database and of the media volume at rest is up to your infrastructure.
 
 ## Account numbers
 
-Gemini reports the IBAN of a statement and, if printed, of the other side of each transaction. The API checks them, keeps an HMAC-SHA256 with `ACCOUNT_NUMBER_KEY` and, for own accounts, the last four characters, and drops the rest. A plain hash would not be enough, because valid IBANs can be tried one by one. The hash also contains the user ID, so equal numbers of different users cannot be linked.
+The AI reports the IBAN of a statement and, if printed, of the other side of each transaction. The API checks them, keeps an HMAC-SHA256 with `ACCOUNT_NUMBER_KEY` and, for own accounts, the last four characters, and drops the rest. A plain hash would not be enough, because valid IBANs can be tried one by one. The hash also contains the user ID, so equal numbers of different users cannot be linked.
 
-IBANs in texts from Gemini, such as `payee_payer` and `description`, and in names entered by the user are shortened to their last four characters before they are stored. This includes numbers that look like an IBAN but have a wrong checksum, because Gemini may misread a digit. Other references of the same form may therefore be shortened too. Transactions stored before this rule existed are not changed, and the uploaded PDFs still contain the full numbers.
+IBANs in texts from the AI, such as `payee_payer` and `description`, and in names entered by the user are shortened to their last four characters before they are stored. This includes numbers that look like an IBAN but have a wrong checksum, because the AI may misread a digit. Other references of the same form may therefore be shortened too. Transactions stored before this rule existed are not changed, and the uploaded PDFs still contain the full numbers.
 
 ## Data isolation
 
@@ -84,21 +84,32 @@ Oversized requests are rejected before they are read. Uploads are checked for co
 
 Whenever a statement is deleted, by the user, with the account, in the admin or by the cleanup, a signal removes the file after the database commit. The daily cleanup removes files that were left behind.
 
-## Input validation and Gemini output
+## Input validation and AI output
 
-Request bodies are validated by DRF serializers. Every row of the Gemini reply is validated before it is stored: date, amount, type and category must be valid, and texts are cut to a maximum length. Unusable rows are counted in `skipped_transactions`.
+Request bodies are validated by DRF serializers. Every row of the reply is validated before it is stored: date, amount, type and category must be valid, and texts are cut to a maximum length. Unusable rows are counted in `skipped_transactions`.
 
-A PDF can contain hidden text that tries to give the AI instructions. The request tells Gemini to treat the PDF as data only, but no prompt can guarantee that. Clients must treat `ai_evaluation`, `payee_payer` and `description` as untrusted text.
+A PDF can contain hidden text that tries to give the AI instructions. The request tells the AI to treat the document as data only, but no prompt can guarantee that. Clients must treat `ai_evaluation`, `payee_payer` and `description` as untrusted text.
 
 ## Third-party data transfer
 
-Every uploaded PDF is sent in full to the Google Gemini API. Whoever operates the service for real users is responsible for a legal basis, a data processing agreement with Google, and a Gemini plan whose data-use terms fit the data. Google's terms differ between paid and free usage; read the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms) instead of relying on a summary here. As a rule, do not use a free-tier key with real financial data.
+Every uploaded PDF is sent in full to the provider in `AI_PROVIDER`, and never to the other one, not even when a request fails. Whoever operates the service for real users is responsible for a legal basis, a data processing agreement with the provider, and a plan whose data-use terms fit the data. Choosing a European provider helps with this but does not replace it.
+
+**Google Gemini.** Google's terms differ between paid and free usage; read the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms) instead of relying on a summary here. As a rule, do not use a free-tier key with real financial data.
+
+**Mistral.** A French company. Check these points, as of December 2026:
+
+- **Location:** only `https://api.eu.mistral.ai`, the default here, promises to process requests in EU and EFTA countries. `https://api.mistral.ai` does not commit to a location. Account and billing data may still be handled elsewhere. See [Regional inference](https://docs.mistral.ai/inference/regional-inference).
+- **Training:** API requests may be used to improve Mistral's services until you [opt out](https://help.mistral.ai/en/articles/455207) in the Admin Panel under **Privacy**.
+- **Storage:** by default Mistral may keep requests for a while, for example to detect abuse. [Zero data retention](https://docs.mistral.ai/admin/monitor-comply/zero-data-retention) must be requested and approved. This API only uses endpoints that support it, but it does not cover preview models.
+- **Contract:** the [Data Processing Addendum](https://legal.mistral.ai/terms/data-processing-addendum).
+
+The database is a separate question. With Supabase, the region of the project decides where statements and transactions are stored.
 
 ## Audit log and usage records
 
 `AuditEvent` rows record, among other things: registration and confirmation; login success, failure, weak-password rejection and 2FA challenges; 2FA setup, enable, disable and failures; password-reset requests and completion; uploads accepted or refused by the monthly limit; processing started, completed, failed or not queued; statement deletion and bulk deletion; file downloads; data exports; account deletion; and rate-limit hits.
 
-In Django admin, audit events cannot be added, changed or deleted by hand. Repeated rate-limit hits are recorded once per time window. API usage and Gemini usage records can be browsed and filtered but not added or edited. Usage tracking can be turned off with `API_USAGE_TRACKING_ENABLED=0`; audit events are always recorded.
+In Django admin, audit events cannot be added, changed or deleted by hand. Repeated rate-limit hits are recorded once per time window. API usage and AI usage records can be browsed and filtered but not added or edited. Usage tracking can be turned off with `API_USAGE_TRACKING_ENABLED=0`; audit events are always recorded.
 
 ## Retention and erasure
 
@@ -107,7 +118,7 @@ The cleanup command `delete_expired_data` is started daily by the `beat` contain
 | What | When |
 | --- | --- |
 | Bank statements, with their PDFs and transactions | older than `DATA_RETENTION_DAYS`, measured from `uploaded_at` |
-| API usage records and Gemini usage records | older than `API_USAGE_RETENTION_DAYS` |
+| API usage records and AI usage records | older than `API_USAGE_RETENTION_DAYS` |
 | Audit events | older than `AUDIT_LOG_RETENTION_DAYS` |
 | IDs of deleted statements | older than 365 days |
 | 2FA login challenges, sessions and refresh-token records | expired |
@@ -152,7 +163,7 @@ select tablename from pg_tables where schemaname = 'public' and not rowsecurity;
 ## Before you go live
 
 - Work through the [deployment checklist](../deployment/index.md#checklist).
-- Rotate `GEMINI_API_KEY` and `SECRET_KEY` if they may have been exposed.
+- Rotate `GEMINI_API_KEY`, `MISTRAL_API_KEY` and `SECRET_KEY` if they may have been exposed.
 - Have an independent penetration test done before real customers use the service.
 
 ## Related pages

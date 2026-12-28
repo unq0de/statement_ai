@@ -9,7 +9,7 @@ This page covers the choices beyond the default setup: the database, a productio
 ## Requirements
 
 - Docker with Docker Compose 2.20 or newer
-- a [Gemini API key](https://aistudio.google.com/apikey)
+- a [Gemini API key](https://aistudio.google.com/apikey) or a Mistral API key
 - an SMTP server, only with `DEBUG=0`
 
 ## Two ways to start
@@ -112,6 +112,29 @@ Older versions used a `cron` container and ran as root. Do this once:
 | Export | Also contains `audit_events`, `api_usage` and `gemini_usage`. |
 | Removed | `/api/analytics/` (use `/api/statements/analytics/`) and `/media/`. `/health/` returns only `status`. |
 | Oversized requests | Answered with `413`. |
+
+## Switching to Mistral
+
+1. Create an account at [Mistral](https://console.mistral.ai/), enable pay-as-you-go and create an API key.
+2. In the Admin Panel, open **Privacy** and turn off the toggle under **Anonymous improvement data**. Otherwise Mistral may use your requests to improve its services. Read [Third-party data transfer](../security/index.md#third-party-data-transfer) for the other settings.
+3. Set these values in `.env`:
+
+   ```bash
+   AI_PROVIDER=mistral
+   MISTRAL_API_KEY=<your key>
+   ```
+
+4. Check that the EU endpoint offers both models, `mistral-ocr-latest` and `mistral-small-latest`. Mistral does not offer every model in every region.
+
+   ```bash
+   curl -s https://api.eu.mistral.ai/v1/models -H "Authorization: Bearer <your key>"
+   ```
+
+5. Start with your usual command and add `--build`.
+
+Statements that were already read stay as they are. Statements that are waiting are read by the new provider.
+
+`GEMINI_TIMEOUT_SECONDS` and `GEMINI_MONTHLY_LIMIT_PER_USER` are now called `AI_TIMEOUT_SECONDS` and `AI_MONTHLY_LIMIT_PER_USER`, because they apply to both providers. The former names still work as long as the new ones are not set. If you rename them in `.env`, rebuild the image: an older image does not know the new names and would run without a monthly limit.
 
 ## Running without Docker
 

@@ -2,7 +2,7 @@
 
 # Statement AI
 
-**A REST API that turns bank statement PDFs into categorized transactions, using Google Gemini**
+**A REST API that turns bank statement PDFs into categorized transactions, using Google Gemini or Mistral**
 
 <p>
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13" />
@@ -22,7 +22,7 @@
 
 ## Overview
 
-Upload a bank statement as a PDF, in any language. Statement AI has Google Gemini read it, checks the answer and stores every transaction as structured data:
+Upload a bank statement as a PDF, in any language. Statement AI has Google Gemini or Mistral read it, checks the answer and stores every transaction as structured data:
 
 ```json
 {
@@ -39,7 +39,7 @@ Upload a bank statement as a PDF, in any language. Statement AI has Google Gemin
 It is a backend for developers who build budgeting apps, finance dashboards or data pipelines. There is no web interface.
 
 > [!IMPORTANT]
-> Every uploaded PDF is sent in full to Google. What Google may do with it depends on your Gemini plan. Read [Third-party data transfer](docs/security/index.md#third-party-data-transfer) before you use real bank statements.
+> Every uploaded PDF is sent in full to the AI provider you choose. What it may do with the file depends on your plan and settings there. Read [Third-party data transfer](docs/security/index.md#third-party-data-transfer) before you use real bank statements.
 
 ## Features
 
@@ -61,7 +61,7 @@ It is a backend for developers who build budgeting apps, finance dashboards or d
 - Period, balances, currency and bank, and a check that the balances add up
 - English results, whatever language the statement uses
 - Every row is checked before it is stored, and skipped rows are reported
-- Choice of Gemini model
+- Choice between Google Gemini and Mistral with its EU endpoint
 
 ### Transactions
 
@@ -93,18 +93,18 @@ It is a backend for developers who build budgeting apps, finance dashboards or d
 ### Operations
 
 - Audit log of security events and data changes
-- Usage records for API requests and Gemini calls, including tokens
+- Usage records for API requests and calls to the AI, including tokens
 - Optional monthly upload limit per user
 - Optional admin interface that supports two-factor authentication
 - Health check, plain-text or HTML emails, daily cleanup
 - Included PostgreSQL container or hosted Supabase database
 - Refuses to start in production with missing or unsafe settings
 
-**Not included:** creating single transactions, totals or budgets, and reading PDFs without Gemini. The [features page](docs/features/index.md) describes everything in detail.
+**Not included:** creating single transactions, totals or budgets, and reading PDFs without an external AI. The [features page](docs/features/index.md) describes everything in detail.
 
 ## Quick start
 
-You need Docker with Docker Compose and a [Gemini API key](https://aistudio.google.com/apikey).
+You need Docker with Docker Compose and a [Gemini API key](https://aistudio.google.com/apikey) or a [Mistral API key](docs/installation/index.md#switching-to-mistral).
 
 **1. Get the code**
 
@@ -145,11 +145,11 @@ flowchart LR
     beat[beat<br/>scheduler] -->|daily cleanup| redis
     redis --> worker[worker<br/>Celery]
     files -->|PDF| worker
-    worker <-->|PDF / JSON| gemini([Google Gemini])
+    worker <-->|PDF / JSON| ai([Google Gemini or Mistral])
     worker -->|transactions| db
 ```
 
-The API stores the PDF, queues a job and answers at once. A worker sends the file to Gemini, checks each returned row and saves the result. The client asks for the status until the statement is completed.
+The API stores the PDF, queues a job and answers at once. A worker sends the file to the AI, checks each returned row and saves the result. The client asks for the status until the statement is completed.
 
 ## API at a glance
 
@@ -192,7 +192,7 @@ With the containers from the quick start running:
 docker compose exec web python manage.py test
 ```
 
-The tests never contact Gemini, Supabase or a mail server. [Development](docs/development/index.md) covers the setup, the linter and a tour of the code.
+The tests never contact an AI, Supabase or a mail server. [Development](docs/development/index.md) covers the setup, the linter and a tour of the code.
 
 ## License
 

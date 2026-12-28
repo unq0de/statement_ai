@@ -16,7 +16,7 @@ from .models import BankStatement
 from .services import (
     TemporaryProcessingError,
     error_code_for,
-    process_pdf_statement_with_gemini,
+    process_pdf_statement,
 )
 from .usage import release_statement
 
@@ -81,8 +81,8 @@ def _mark_failed(statement, event_type, message, code, details):
     retry_backoff=True,
     retry_jitter=True,
     retry_kwargs={'max_retries': 3},
-    soft_time_limit=settings.GEMINI_TIMEOUT_SECONDS + 60,
-    time_limit=settings.GEMINI_TIMEOUT_SECONDS + 120,
+    soft_time_limit=settings.AI_TIMEOUT_SECONDS + 60,
+    time_limit=settings.AI_TIMEOUT_SECONDS + 120,
 )
 def process_statement_task(self, statement_id):
     statement = BankStatement.objects.filter(pk=statement_id).first()
@@ -104,7 +104,7 @@ def process_statement_task(self, statement_id):
     )
 
     try:
-        process_pdf_statement_with_gemini(statement)
+        process_pdf_statement(statement)
     except Exception as error:
         if not BankStatement.objects.filter(pk=statement_id).exists():
             logger.info('Statement %s was deleted while it was processed.', statement_id)

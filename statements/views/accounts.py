@@ -467,7 +467,7 @@ class DataExportView(generics.GenericAPIView):
                 'created_at', 'method', 'endpoint', 'status_code', 'request_size_bytes'
             ),
             'gemini_usage': GeminiUsageRecord.objects.filter(user=user).values(
-                'created_at', 'model_name', 'status', 'statement_id', 'total_tokens'
+                'created_at', 'provider', 'model_name', 'status', 'statement_id', 'total_tokens', 'pages'
             ),
         }
         record_audit_event(

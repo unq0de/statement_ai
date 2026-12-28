@@ -52,7 +52,7 @@ curl http://localhost:8001/api/auth/export/ \
 }
 ```
 
-The export covers the profile, statements, bank accounts, own names, category rules, sessions, audit events and usage records. It does not include password hashes or two-factor secrets. Limited to 5 exports per hour.
+The export covers the profile, statements, bank accounts, own names, category rules, sessions, audit events and usage records. `gemini_usage` contains the requests to every AI provider; `provider` names it. It does not include password hashes or two-factor secrets. Limited to 5 exports per hour.
 
 ## Delete the account
 

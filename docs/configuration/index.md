@@ -23,14 +23,31 @@ For switches, `1`, `true`, `yes` and `on` mean on. Any other value means off.
 | `SECURE_SSL_REDIRECT` | on when `DEBUG=0` | Redirects HTTP to HTTPS, except `/health/`. |
 | `SECURE_HSTS_SECONDS` | one year when `DEBUG=0` | Browsers then refuse plain HTTP for this host. |
 
-## Gemini
+## AI
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | none | Key from [Google AI Studio](https://aistudio.google.com/apikey). Required when `DEBUG=0`; without it, processing fails. |
+| `AI_PROVIDER` | `gemini` | Which AI reads the statements: `gemini` (Google) or `mistral`. Applies to the whole server. There is no automatic change to the other one. |
+| `AI_TIMEOUT_SECONDS` | `180` | Gives up on a statement after this time. Formerly `GEMINI_TIMEOUT_SECONDS`, which still works. |
+| `AI_MONTHLY_LIMIT_PER_USER` | `0` | Statements per user and calendar month (UTC). `0` means no limit. Deleting statements does not reset the count; statements that fail are not counted. Formerly `GEMINI_MONTHLY_LIMIT_PER_USER`, which still works. |
+
+### Gemini
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | none | Key from [Google AI Studio](https://aistudio.google.com/apikey). Required with `AI_PROVIDER=gemini` when `DEBUG=0`; without it, processing fails. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model that reads the statements. |
-| `GEMINI_TIMEOUT_SECONDS` | `180` | Gives up on a Gemini request after this time. |
-| `GEMINI_MONTHLY_LIMIT_PER_USER` | `0` | Statements per user and calendar month (UTC). `0` means no limit. Deleting statements does not reset the count; statements that fail are not counted. |
+
+### Mistral
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MISTRAL_API_KEY` | none | Key from the [Mistral console](https://console.mistral.ai/). Required with `AI_PROVIDER=mistral` when `DEBUG=0`; without it, processing fails. |
+| `MISTRAL_OCR_MODEL` | `mistral-ocr-latest` | Turns the PDF into text. Billed by page. |
+| `MISTRAL_MODEL` | `mistral-small-latest` | Turns the text into transactions. Billed by token. |
+| `MISTRAL_BASE_URL` | `https://api.eu.mistral.ai` | The EU endpoint, which costs 10% more per token. Read [Third-party data transfer](../security/index.md#third-party-data-transfer) before you use another one. Must start with `https://`. |
+
+See [Switching to Mistral](../installation/index.md#switching-to-mistral).
 
 ## Redis and Celery
 
@@ -123,8 +140,8 @@ If you leave `TWO_FACTOR_ENCRYPTION_KEY` empty, the key is derived from `SECRET_
 | --- | --- | --- |
 | `DATA_RETENTION_DAYS` | `365` | Statements are deleted with their PDFs and transactions this many days after the **upload**, whatever period they cover. Users who want to compare several years need a higher value. |
 | `UNCONFIRMED_ACCOUNT_RETENTION_DAYS` | `7` | Accounts whose email was never confirmed are deleted after this time. |
-| `API_USAGE_TRACKING_ENABLED` | `1` | Records API and Gemini usage. Audit events are always recorded. |
-| `API_USAGE_RETENTION_DAYS` | `90` | Lifetime of API and Gemini usage records, at least `1`. |
+| `API_USAGE_TRACKING_ENABLED` | `1` | Records API and AI usage. Audit events are always recorded. |
+| `API_USAGE_RETENTION_DAYS` | `90` | Lifetime of API and AI usage records, at least `1`. |
 | `AUDIT_LOG_RETENTION_DAYS` | `365` | Lifetime of audit events, at least `1`. |
 
 ## Production checks
@@ -134,7 +151,7 @@ With `DEBUG=0`, the application only starts if all of these are true:
 - `SECRET_KEY` is private and has at least 32 characters.
 - `ALLOWED_HOSTS` names at least one host and does not contain `*`.
 - `ACCOUNT_NUMBER_KEY` has at least 32 characters and is not the `SECRET_KEY`.
-- `GEMINI_API_KEY` is set.
+- `GEMINI_API_KEY` is set, or `MISTRAL_API_KEY` with `AI_PROVIDER=mistral`.
 - `REDIS_URL` is set.
 - `EMAIL_HOST` is set and `DEFAULT_FROM_EMAIL` is not `webmaster@localhost`.
 - `EMAIL_USE_TLS` or `EMAIL_USE_SSL` is enabled.

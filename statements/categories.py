@@ -56,7 +56,7 @@ def _apply_to_payee(transaction):
 def carry_over_decisions(old_transactions, new_transactions):
     """Keep what the user decided when a statement is read again.
 
-    The new rows have no connection to the old ones, and Gemini may word a name
+    The new rows have no connection to the old ones, and the AI may word a name
     differently. So every old row first claims the new one with the same date,
     amount and name; decisions without such a row get one of those left over
     with the same date and amount, which are printed numbers.

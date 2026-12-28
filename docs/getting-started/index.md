@@ -8,7 +8,7 @@ This guide takes you from an empty folder to your first processed bank statement
 
 - Docker with Docker Compose
 - Git, `curl` and Python 3 in a terminal (Linux, macOS or WSL)
-- a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
+- a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey), or a Mistral API key, see [AI](../configuration/index.md#ai)
 
 You do not need a real bank statement; step 4 creates a test PDF.
 
@@ -27,7 +27,7 @@ Open `.env` and set these four values:
 | --- | --- |
 | `SECRET_KEY` | output of `python3 -c "import secrets; print(secrets.token_urlsafe(50))"` |
 | `DEBUG` | `1`, for local use only |
-| `GEMINI_API_KEY` | your key |
+| `GEMINI_API_KEY` | your key. For Mistral set `AI_PROVIDER=mistral` and `MISTRAL_API_KEY` instead |
 | `POSTGRES_PASSWORD` | any password you choose |
 
 With `DEBUG=1`, emails are written to a log instead of being sent, so you need no mail server.
@@ -110,7 +110,7 @@ curl -X POST http://localhost:8001/api/statements/upload/ \
 }
 ```
 
-The worker now sends the PDF to Gemini in the background.
+The worker now sends the PDF to the AI in the background.
 
 ## Step 5: Read the result
 

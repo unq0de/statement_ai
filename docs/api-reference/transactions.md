@@ -4,7 +4,7 @@ title: Transaction Endpoints
 permalink: /api-reference/transactions/
 ---
 
-The transactions that Gemini extracted from the user's statements, and the corrections the user makes. Every endpoint requires a login. Transactions disappear when their statement is deleted.
+The transactions that the AI extracted from the user's statements, and the corrections the user makes. Every endpoint requires a login. Transactions disappear when their statement is deleted.
 
 ## List transactions
 

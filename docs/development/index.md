@@ -43,7 +43,7 @@ After adding a migration, either run `migrate` as shown, or run the `up` command
 
 ## Tests
 
-The tests are in `statements/tests/`, one file per topic. `manage.py test` always uses `statement_ai/settings_test.py`, which forces a local PostgreSQL and replaces Redis, Gemini and the mail server. So a loaded `.env` cannot point the tests at a hosted database.
+The tests are in `statements/tests/`, one file per topic. `manage.py test` always uses `statement_ai/settings_test.py`, which forces a local PostgreSQL and replaces Redis, the AI and the mail server. So a loaded `.env` cannot point the tests at a hosted database.
 
 ```bash
 export POSTGRES_HOST=localhost POSTGRES_USER=... POSTGRES_PASSWORD=... POSTGRES_DB=...
@@ -59,7 +59,8 @@ The tests cover:
 - two-factor setup, login, recovery codes, lockout and global disabling
 - rate limits and the failed-login cooldown
 - API usage tracking and the audit log
-- upload validation and queueing, the monthly limit, and Gemini usage records
+- upload validation and queueing, the monthly limit, and AI usage records
+- both AI providers with simulated answers, and that the one not chosen is never called
 - the processing task
 - data isolation between users, bulk deletion, and transaction filtering and sorting
 - account takeover, reactivation, token reuse and admin login
@@ -103,7 +104,7 @@ Dependabot proposes weekly updates for Python packages, base images and GitHub A
 
 ## Debugging
 
-Logs go to stdout. Failed Gemini calls and processing exceptions are logged with tracebacks by `worker`. For a statement that ends up `failed`, read `docker compose logs worker` and open the Gemini usage records in the admin, where `error_type` holds the exception class. With `DEBUG=1`, outgoing emails are printed in the `worker` log.
+Logs go to stdout. Failed calls to the AI and processing exceptions are logged with tracebacks by `worker`. For a statement that ends up `failed`, read `docker compose logs worker` and open the AI usage records in the admin, where `error_type` holds the exception class. With `DEBUG=1`, outgoing emails are printed in the `worker` log.
 
 ## Code tour
 
@@ -120,6 +121,8 @@ statements/                      The application
 ├── query_params.py              Checked query parameters
 ├── urls.py                      Route table for /api/
 ├── serializers.py               Serializers, login and refresh logic
+├── extraction.py                Instructions, answer format and errors for every AI
+├── mistral.py                   The two requests to Mistral
 ├── services.py                  Gemini request, validation and storage of the answer
 ├── account_numbers.py           IBAN check, keyed hash and masking
 ├── accounts.py                  Finds or creates the account of a statement

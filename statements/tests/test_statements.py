@@ -13,7 +13,7 @@ from ..models import (
     GeminiUsageRecord,
     Transaction,
 )
-from ..services import process_pdf_statement_with_gemini
+from ..services import process_pdf_statement
 from ..tasks import process_statement_task
 from .base import ApiTestCase
 
@@ -128,7 +128,7 @@ class StatementApiTests(ApiTestCase):
                     status_response.data['processing_status'], 'pending'
                 )
 
-    @override_settings(GEMINI_MONTHLY_LIMIT_PER_USER=1)
+    @override_settings(AI_MONTHLY_LIMIT_PER_USER=1)
     @patch('statements.views.statements.process_statement_task.delay')
     def test_monthly_gemini_limit_rejects_excess_statement_uploads(self, enqueue_task):
         self.authenticate()
@@ -187,7 +187,7 @@ class StatementApiTests(ApiTestCase):
                         'usage.pdf', b'%PDF-1.4\n', content_type='application/pdf'
                     ),
                 )
-                process_pdf_statement_with_gemini(statement)
+                process_pdf_statement(statement)
 
         usage = GeminiUsageRecord.objects.get(statement=statement)
         self.assertEqual(usage.user, self.user)
@@ -221,7 +221,7 @@ class StatementApiTests(ApiTestCase):
                         'model.pdf', b'%PDF-1.4\n', content_type='application/pdf'
                     ),
                 )
-                process_pdf_statement_with_gemini(statement)
+                process_pdf_statement(statement)
 
         call_kwargs = get_client.return_value.models.generate_content.call_args
         self.assertEqual(call_kwargs.kwargs['model'], 'gemini-test-model')
@@ -244,7 +244,7 @@ class StatementApiTests(ApiTestCase):
                     ),
                 )
                 with self.assertRaises(TimeoutError):
-                    process_pdf_statement_with_gemini(statement)
+                    process_pdf_statement(statement)
 
         usage = GeminiUsageRecord.objects.get(statement=statement)
         self.assertEqual(usage.status, 'failed')
@@ -272,7 +272,7 @@ class StatementApiTests(ApiTestCase):
                         'valid.pdf', b'%PDF-1.4\n', content_type='application/pdf'
                     ),
                 )
-                process_pdf_statement_with_gemini(statement)
+                process_pdf_statement(statement)
 
         statement.refresh_from_db()
         self.assertTrue(statement.is_processed)
@@ -304,7 +304,7 @@ class StatementApiTests(ApiTestCase):
                         'missing_date.pdf', b'%PDF-1.4\n', content_type='application/pdf'
                     ),
                 )
-                process_pdf_statement_with_gemini(statement)
+                process_pdf_statement(statement)
 
         # Only the transaction with date should be created
         transactions = Transaction.objects.filter(statement=statement)
@@ -332,7 +332,7 @@ class StatementApiTests(ApiTestCase):
                         'missing_amount.pdf', b'%PDF-1.4\n', content_type='application/pdf'
                     ),
                 )
-                process_pdf_statement_with_gemini(statement)
+                process_pdf_statement(statement)
 
         # Only the transaction with amount should be created
         transactions = Transaction.objects.filter(statement=statement)
@@ -360,7 +360,7 @@ class StatementApiTests(ApiTestCase):
                         'invalid_amount.pdf', b'%PDF-1.4\n', content_type='application/pdf'
                     ),
                 )
-                process_pdf_statement_with_gemini(statement)
+                process_pdf_statement(statement)
 
         # Only the transaction with valid amount should be created
         transactions = Transaction.objects.filter(statement=statement)
@@ -388,7 +388,7 @@ class StatementApiTests(ApiTestCase):
                         'invalid_type.pdf', b'%PDF-1.4\n', content_type='application/pdf'
                     ),
                 )
-                process_pdf_statement_with_gemini(statement)
+                process_pdf_statement(statement)
 
         # Only the transaction with valid type should be created
         transactions = Transaction.objects.filter(statement=statement)
@@ -408,7 +408,7 @@ class StatementApiTests(ApiTestCase):
 
         self.assertEqual(response.status_code, 404)
 
-    @patch('statements.tasks.process_pdf_statement_with_gemini')
+    @patch('statements.tasks.process_pdf_statement')
     def test_statement_task_marks_statement_completed(self, process_statement):
         statement = BankStatement.objects.create(
             user=self.user,
@@ -576,7 +576,7 @@ class StatementApiTests(ApiTestCase):
                         'invalid_category.pdf', b'%PDF-1.4\n', content_type='application/pdf'
                     ),
                 )
-                process_pdf_statement_with_gemini(statement)
+                process_pdf_statement(statement)
 
         # Transaction should be created with default category
         transactions = Transaction.objects.filter(statement=statement)

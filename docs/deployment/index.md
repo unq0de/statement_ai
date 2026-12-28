@@ -27,7 +27,7 @@ This page is for running Statement AI for real users. `docker-compose.yml` alrea
 
 - [ ] The database and the `media_data` volume are backed up, and you have tested a restore. Backups keep deleted statements, so give them an end date too.
 - [ ] With Supabase, the Data API is [closed](../security/index.md#supabase) and `SUPABASE_DB_SSLROOTCERT` is set.
-- [ ] You are allowed to send your users' statements to Google, see [Third-party data transfer](../security/index.md#third-party-data-transfer).
+- [ ] You are allowed to send your users' statements to the AI provider you chose, see [Third-party data transfer](../security/index.md#third-party-data-transfer).
 
 **Operation**
 
@@ -69,8 +69,8 @@ If the proxy runs in a container, connect both through a Docker network instead 
 ## Scaling
 
 - **More API requests:** raise `GUNICORN_WORKERS`, or run several `web` containers, each with its own published port.
-- **More statements at the same time:** raise `--concurrency` of the worker in `docker-compose.yml`, or run several `worker` containers. Every running job holds one Gemini request.
-- **Costs:** `GEMINI_MONTHLY_LIMIT_PER_USER` limits the uploads per user.
+- **More statements at the same time:** raise `--concurrency` of the worker in `docker-compose.yml`, or run several `worker` containers. Every running job holds one request to the AI.
+- **Costs:** `AI_MONTHLY_LIMIT_PER_USER` limits the uploads per user.
 - **Several hosts:** all containers need the same Redis, the same database and shared storage for the PDFs.
 - **Database:** a managed database is safer than the local container, because its data does not depend on one host.
 

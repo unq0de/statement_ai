@@ -71,7 +71,7 @@ The user already has this file. `statement_id` in the answer names the statement
 
 ## Upload returns 429
 
-Either more than 20 uploads in an hour, or `GEMINI_MONTHLY_LIMIT_PER_USER` has been reached. The body tells them apart: the monthly limit includes `limit` and `used`. Both responses have a `Retry-After` header.
+Either more than 20 uploads in an hour, or `AI_MONTHLY_LIMIT_PER_USER` has been reached. The body tells them apart: the monthly limit includes `limit` and `used`. Both responses have a `Retry-After` header.
 
 ## Upload returns 503
 
@@ -96,7 +96,7 @@ Processing is asynchronous, so failures show up as a `failed` status, not as an 
 docker compose logs worker
 ```
 
-Typical causes are a missing or invalid `GEMINI_API_KEY`, a PDF that Gemini cannot read, or a reply that is not valid JSON. The Gemini usage record in Django admin shows the exception class in `error_type`. After fixing the cause, use the [retry endpoint](../api-reference/statements.md#process-a-failed-statement-again).
+Typical causes are a missing or invalid `GEMINI_API_KEY` or `MISTRAL_API_KEY`, a PDF that the AI cannot read, or a reply that is not valid JSON. The AI usage record in Django admin shows the exception class in `error_type`, or for Mistral the HTTP status and [error code](https://docs.mistral.ai/resources/error-glossary). For example, `HTTP 401` means a wrong key, `HTTP 402` missing credit, and `HTTP 400, code 1500` a model that the endpoint does not offer. After fixing the cause, use the [retry endpoint](../api-reference/statements.md#process-a-failed-statement-again).
 
 ## Statements disappear
 
