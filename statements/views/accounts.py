@@ -19,6 +19,7 @@ from ..models import (
     AuditEvent,
     BankStatement,
     CategoryRule,
+    DeletedStatement,
     GeminiUsageRecord,
     OwnName,
     Transaction,
@@ -144,7 +145,7 @@ class RegistrationConfirmView(generics.GenericAPIView):
                     outcome='failure',
                 )
                 return Response(
-                    {'error': 'This email confirmation link is invalid or expired.'},
+                    {'error': 'This email confirmation link is invalid or expired.', 'code': 'invalid_link'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -211,7 +212,7 @@ class LogoutView(generics.GenericAPIView):
             claim = jwt_api_settings.USER_ID_CLAIM
             if refresh is None or str(refresh.get(claim)) != str(request.user.pk):
                 return Response(
-                    {'error': 'The refresh token is invalid or expired.'},
+                    {'error': 'The refresh token is invalid or expired.', 'code': 'invalid_refresh_token'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             refresh.blacklist()
@@ -328,7 +329,7 @@ class PasswordResetConfirmView(generics.GenericAPIView):
                     outcome='failure',
                 )
                 return Response(
-                    {'error': 'This password reset link is invalid or expired.'},
+                    {'error': 'This password reset link is invalid or expired.', 'code': 'invalid_link'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -375,7 +376,7 @@ class AccountDeleteView(generics.GenericAPIView):
             )
 
             return Response(
-                {"error": "Incorrect password."},
+                {'error': "Incorrect password.", 'code': 'wrong_password'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -393,7 +394,10 @@ class AccountDeleteView(generics.GenericAPIView):
                 details={'reason': 'second_factor'},
             )
             return Response(
-                {'error': 'A valid two-factor or recovery code is required.'},
+                {
+                    'error': 'A valid two-factor or recovery code is required.',
+                    'code': 'two_factor_code_required',
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -443,6 +447,9 @@ class DataExportView(generics.GenericAPIView):
                 }
                 for statement in statements
             ],
+            'deleted_statements': DeletedStatement.objects.filter(user=user).order_by('id').values(
+                'statement_id', 'deleted_at'
+            ),
             'accounts': Account.objects.filter(user=user).order_by('id').values(
                 'id', 'name', 'last4', 'created_at'
             ),

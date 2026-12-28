@@ -29,7 +29,7 @@ class RequestSizeLimitMiddleware:
         except ValueError:
             size = 0
         if size > limit:
-            return JsonResponse({'error': 'Request body too large.'}, status=413)
+            return JsonResponse({'error': 'Request body too large.', 'code': 'request_too_large'}, status=413)
         return self.get_response(request)
 
 
@@ -126,7 +126,7 @@ class APIRateLimitMiddleware:
             if first_block:
                 self._audit(request, scope)
             return JsonResponse(
-                {'error': 'Rate limit exceeded.'},
+                {'error': 'Rate limit exceeded.', 'code': 'rate_limited'},
                 status=429,
                 headers={'Retry-After': str(retry_after)},
             )

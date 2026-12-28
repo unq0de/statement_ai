@@ -1,6 +1,8 @@
 import logging
 import math
+from datetime import timedelta
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Prefetch
 from django.http import FileResponse, Http404
@@ -8,13 +10,14 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import generics, permissions, status
+from rest_framework.exceptions import APIException
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ..audit import record_audit_event
-from ..models import Account, BankStatement, Transaction
-from ..query_params import query_bool, query_id
+from ..models import Account, BankStatement, DeletedStatement, Transaction
+from ..query_params import query_bool, query_datetime, query_id
 from ..serializers import (
     BankStatementListSerializer,
     BankStatementSerializer,
@@ -38,6 +41,7 @@ from ..usage import (
 logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+SYNC_OVERLAP = timedelta(minutes=1)
 MAX_RETRIES = 3  # Per statement, requested by the user.
 
 
@@ -56,6 +60,14 @@ def _is_valid_pdf_file(file_obj):
 
     file_name = (file_obj.name or '').lower()
     return file_name.endswith('.pdf') and b'%PDF' in sample[:2048]
+
+
+class UpdatedSinceTooOld(APIException):
+    """Deletions from that time are forgotten, so the answer would be incomplete."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    default_detail = 'updated_since is too old. Load all statements again.'
+    default_code = 'updated_since_too_old'
 
 
 def _queue_statement(request, statement, message):
@@ -80,6 +92,7 @@ def _queue_statement(request, statement, message):
         return Response(
             {
                 'error': statement.processing_error,
+                'code': 'queue_failed',
                 'statement_id': statement.pk,
                 'processing_status': statement.processing_status,
             },
@@ -110,6 +123,7 @@ def _limit_reached_response(request, error):
     return Response(
         {
             'error': 'Monthly statement processing limit reached.',
+            'code': 'monthly_limit_reached',
             'limit': error.limit,
             'used': error.used,
         },
@@ -134,11 +148,38 @@ class StatementListView(generics.ListAPIView):
         if account_id is not None:
             queryset = queryset.filter(account_id=account_id)
 
+        updated_since = self.updated_since()
+        if updated_since is not None:
+            queryset = queryset.filter(updated_at__gte=updated_since)
+
         ordering = self.request.query_params.get('ordering', '-uploaded_at')
         if ordering not in {'uploaded_at', '-uploaded_at'}:
             ordering = '-uploaded_at'
         # The ID makes the order, and with it the paging, unambiguous.
         return queryset.order_by(ordering, '-id')
+
+
+    def updated_since(self):
+        value = query_datetime(self.request, 'updated_since')
+        oldest = timezone.now() - timedelta(days=settings.DELETED_STATEMENT_RETENTION_DAYS)
+        if value is not None and value < oldest:
+            raise UpdatedSinceTooOld
+        return value
+
+    def list(self, request, *args, **kwargs):
+        # Determined before the query. The overlap covers changes that were made
+        # earlier but are not committed yet.
+        synced_at = timezone.now() - SYNC_OVERLAP
+        response = super().list(request, *args, **kwargs)
+        response.data['synced_at'] = synced_at
+        updated_since = self.updated_since()
+        if updated_since is not None:
+            response.data['deleted_ids'] = list(
+                DeletedStatement.objects.filter(user=request.user, deleted_at__gte=updated_since)
+                .order_by('statement_id')
+                .values_list('statement_id', flat=True)
+            )
+        return response
 
 
 class StatementDetailView(generics.RetrieveDestroyAPIView):
@@ -208,26 +249,26 @@ class StatementUploadView(generics.CreateAPIView):
         if not file_obj:
 
             return Response(
-                {"error": "No file uploaded (field 'file' is required)."},
+                {'error': "No file uploaded (field 'file' is required).", 'code': 'no_file'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         content_type = (file_obj.content_type or '').split(';', 1)[0].strip().lower()
         if content_type not in {"application/pdf", "application/octet-stream", "binary/octet-stream"}:
             return Response(
-                {"error": "Only PDF files are allowed."},
+                {'error': "Only PDF files are allowed.", 'code': 'unsupported_file_type'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         if not _is_valid_pdf_file(file_obj):
             return Response(
-                {"error": "Uploaded file is not a valid PDF."},
+                {'error': "Uploaded file is not a valid PDF.", 'code': 'invalid_pdf'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         if file_obj.size > MAX_UPLOAD_SIZE_BYTES:
             return Response(
-                {"error": "File too large (max. 10 MB)."},
+                {'error': "File too large (max. 10 MB).", 'code': 'file_too_large'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -269,7 +310,7 @@ class StatementUploadView(generics.CreateAPIView):
             if statement.file and statement.file._committed:
                 delete_stored_file(statement.file.storage, statement.file.name)
             return Response(
-                {'error': 'The file could not be stored for processing.'},
+                {'error': 'The file could not be stored for processing.', 'code': 'storage_failed'},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 

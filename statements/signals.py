@@ -7,7 +7,7 @@ from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
-from .models import BankStatement, UserSecuritySettings
+from .models import BankStatement, DeletedStatement, UserSecuritySettings
 from .sessions import end_all_sessions
 
 logger = logging.getLogger(__name__)
@@ -26,6 +26,13 @@ def delete_statement_file(sender, instance, **kwargs):
     """Runs for every deletion, including cascades and the admin."""
     if instance.file:
         transaction.on_commit(partial(delete_stored_file, instance.file.storage, instance.file.name))
+
+
+@receiver(post_delete, sender=BankStatement)
+def remember_deleted_statement(sender, instance, origin, **kwargs):
+    # Not when the whole account is deleted: nobody is left to be told.
+    if getattr(origin, 'model', type(origin)) is BankStatement:
+        DeletedStatement.objects.create(user_id=instance.user_id, statement_id=instance.pk)
 
 
 @receiver(pre_save, sender=OutstandingToken)

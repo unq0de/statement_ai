@@ -109,6 +109,7 @@ The cleanup command `delete_expired_data` is started daily by the `beat` contain
 | Bank statements, with their PDFs and transactions | older than `DATA_RETENTION_DAYS`, measured from `uploaded_at` |
 | API usage records and Gemini usage records | older than `API_USAGE_RETENTION_DAYS` |
 | Audit events | older than `AUDIT_LOG_RETENTION_DAYS` |
+| IDs of deleted statements | older than 365 days |
 | 2FA login challenges, sessions and refresh-token records | expired |
 | Accounts that never confirmed their email | older than `UNCONFIRMED_ACCOUNT_RETENTION_DAYS` |
 | Stored PDFs without a statement | older than one day |

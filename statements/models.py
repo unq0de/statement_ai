@@ -109,6 +109,17 @@ class BankStatement(models.Model):
         super().save(*args, update_fields=update_fields, **kwargs)
 
 
+class DeletedStatement(models.Model):
+    """Lets clients notice that a statement is gone. Written by a signal."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='deleted_statements')
+    statement_id = models.BigIntegerField()
+    deleted_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'deleted_at'])]
+
+
 class MonthlyUploadCount(models.Model):
     """Statements per calendar month, without failed ones. Survives the deletion
     of statements, so deleting them does not reset the monthly limit."""

@@ -41,6 +41,7 @@ curl http://localhost:8001/api/auth/export/ \
       "file_download_url": "/api/statements/1/file/"
     }
   ],
+  "deleted_statements": [],
   "accounts": [],
   "own_names": [],
   "category_rules": [],

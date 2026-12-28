@@ -11,6 +11,7 @@ from statements.models import (
     APIUsageRecord,
     AuditEvent,
     BankStatement,
+    DeletedStatement,
     GeminiUsageRecord,
     TwoFactorLoginChallenge,
     UserSession,
@@ -84,6 +85,9 @@ class Command(BaseCommand):
                 date_joined__lt=older_than(settings.UNCONFIRMED_ACCOUNT_RETENTION_DAYS),
             ),
             '2FA challenge(s)': TwoFactorLoginChallenge.objects.filter(expires_at__lt=now),
+            'deletion record(s)': DeletedStatement.objects.filter(
+                deleted_at__lt=older_than(settings.DELETED_STATEMENT_RETENTION_DAYS)
+            ),
             'expired session(s)': UserSession.objects.filter(expires_at__lt=now),
             'expired token(s)': OutstandingToken.objects.filter(expires_at__lt=now),
         }

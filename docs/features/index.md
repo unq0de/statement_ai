@@ -25,6 +25,8 @@ This page describes everything Statement AI does, and what it deliberately leave
 
 **Duplicates.** The same file uploaded twice is recognized by its checksum. It is neither sent to Gemini nor counted again; the API names the statement that already exists.
 
+**Finding changes.** Apps that keep a copy of the data can ask for the statements that changed or were deleted since their last visit.
+
 **Stuck jobs.** If a worker disappears, its job is delivered again. A statement that is still in processing after an hour, or waiting after a day, is marked as `failed` instead of hanging forever.
 
 **Reading and deleting.** Users can list their statements, filter them by completion, sort them by upload time, open one with all its transactions, and download the original PDF. They can delete one statement or all of them. The PDF and the transactions are deleted with it.
@@ -49,7 +51,7 @@ AI output can be wrong even when it passes all checks. Compare it with the origi
 
 Transactions from all statements are available in one list. It can be:
 
-- limited to one statement or one category
+- limited to one statement, one account, one category or a range of dates
 - searched by text in description, counterparty and category
 - sorted by date or amount, in both directions
 - read page by page, with up to 200 entries per page

@@ -56,6 +56,7 @@ Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT 
 | --- | --- |
 | `BankStatement` | One uploaded PDF: owner, file, `uploaded_at`, `file_sha256` (unique per user), `processing_status`, `processing_error`, `error_code`, `retry_count`, `queued_at`, `processing_started_at`, `counted_month`, `is_processed`, `skipped_transactions`, `ai_evaluation`, and what is printed on the statement (period, balances, currency, bank). Deleting a row deletes the file through a signal. |
 | `Account` | A bank account of the user: name, last four characters and keyed hash of the IBAN. Statements keep existing without it. |
+| `DeletedStatement` | IDs of deleted statements, so clients can remove their copies. |
 | `MonthlyUploadCount` | Statements per user and month, without failed ones. Independent of whether the statements still exist. |
 | `Transaction` | One extracted transaction, belonging to a statement and deleted with it. |
 | `OwnName` | A name the user confirmed as their own. |

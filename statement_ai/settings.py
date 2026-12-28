@@ -74,6 +74,8 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {'socket_connect_timeout': 2, 'socket_timeout'
 # retained before it becomes eligible for deletion by the
 # `delete_expired_data` management command.
 DATA_RETENTION_DAYS = int(os.environ.get('DATA_RETENTION_DAYS') or 365)
+# How long clients can ask which statements were deleted. Only IDs are kept.
+DELETED_STATEMENT_RETENTION_DAYS = 365
 # Registrations that were never confirmed are deleted after this many days.
 UNCONFIRMED_ACCOUNT_RETENTION_DAYS = int(
     os.environ.get('UNCONFIRMED_ACCOUNT_RETENTION_DAYS') or 7

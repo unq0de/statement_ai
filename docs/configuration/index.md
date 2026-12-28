@@ -121,7 +121,7 @@ If you leave `TWO_FACTOR_ENCRYPTION_KEY` empty, the key is derived from `SECRET_
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `DATA_RETENTION_DAYS` | `365` | Statements older than this are deleted with their PDFs and transactions. |
+| `DATA_RETENTION_DAYS` | `365` | Statements are deleted with their PDFs and transactions this many days after the **upload**, whatever period they cover. Users who want to compare several years need a higher value. |
 | `UNCONFIRMED_ACCOUNT_RETENTION_DAYS` | `7` | Accounts whose email was never confirmed are deleted after this time. |
 | `API_USAGE_TRACKING_ENABLED` | `1` | Records API and Gemini usage. Audit events are always recorded. |
 | `API_USAGE_RETENTION_DAYS` | `90` | Lifetime of API and Gemini usage records, at least `1`. |
@@ -179,6 +179,7 @@ These can only be changed in the code:
 | Maximum upload size of 10 MB | `statements/views/statements.py` |
 | Maximum request size of 1 MB, 11 MB for uploads | `settings.py` |
 | Retries of a failed statement requested by the user: 3 | `statements/views/statements.py` |
+| IDs of deleted statements are kept for 365 days | `DELETED_STATEMENT_RETENTION_DAYS` in `settings.py` |
 | Page size of 50, at most 200 | `statements/pagination.py` |
 | Access token lifetime of 15 minutes | `SIMPLE_JWT` in `settings.py` |
 | A token refresh can be repeated for 60 seconds | `REFRESH_TOKEN_GRACE_SECONDS` in `settings.py` |

@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 def _two_factor_unavailable_response():
     return Response(
-        {'error': 'Two-factor authentication is not available.'},
+        {'error': 'Two-factor authentication is not available.', 'code': 'two_factor_unavailable'},
         status=status.HTTP_404_NOT_FOUND,
     )
 
@@ -86,14 +86,17 @@ class TwoFactorSetupView(generics.GenericAPIView):
                 outcome='failure',
             )
             return Response(
-                {'error': 'Password confirmation failed.'},
+                {'error': 'Password confirmation failed.', 'code': 'wrong_password'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         security_settings = get_security_settings(request.user)
         if security_settings.two_factor_enabled:
             return Response(
-                {'error': 'Two-factor authentication is already enabled.'},
+                {
+                    'error': 'Two-factor authentication is already enabled.',
+                    'code': 'two_factor_already_enabled',
+                },
                 status=status.HTTP_409_CONFLICT,
             )
 
@@ -152,7 +155,10 @@ class TwoFactorEnableView(generics.GenericAPIView):
                 or security_settings.pending_totp_expires_at <= timezone.now()
             ):
                 return Response(
-                    {'error': 'Two-factor setup has expired. Start setup again.'},
+                    {
+                        'error': 'Two-factor setup has expired. Start setup again.',
+                        'code': 'two_factor_setup_expired',
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -163,7 +169,10 @@ class TwoFactorEnableView(generics.GenericAPIView):
             except InvalidToken:
                 logger.exception('Could not decrypt pending TOTP secret for user %s.', request.user.pk)
                 return Response(
-                    {'error': 'Two-factor setup is invalid. Start setup again.'},
+                    {
+                        'error': 'Two-factor setup is invalid. Start setup again.',
+                        'code': 'two_factor_setup_invalid',
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -179,7 +188,7 @@ class TwoFactorEnableView(generics.GenericAPIView):
                     outcome='failure',
                 )
                 return Response(
-                    {'error': 'The verification code is invalid.'},
+                    {'error': 'The verification code is invalid.', 'code': 'invalid_two_factor_code'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -230,7 +239,7 @@ class TwoFactorDisableView(generics.GenericAPIView):
                 outcome='failure',
             )
             return Response(
-                {'error': 'Password confirmation failed.'},
+                {'error': 'Password confirmation failed.', 'code': 'wrong_password'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -241,7 +250,7 @@ class TwoFactorDisableView(generics.GenericAPIView):
             ).first()
             if security_settings is None:
                 return Response(
-                    {'error': 'Two-factor authentication is not enabled.'},
+                    {'error': 'Two-factor authentication is not enabled.', 'code': 'two_factor_not_enabled'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -249,7 +258,10 @@ class TwoFactorDisableView(generics.GenericAPIView):
                 secret = decrypt_totp_secret(security_settings.encrypted_totp_secret)
             except InvalidToken:
                 return Response(
-                    {'error': 'Two-factor authentication could not be verified.'},
+                    {
+                        'error': 'Two-factor authentication could not be verified.',
+                        'code': 'two_factor_unverifiable',
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             if not consume_totp_code(
@@ -264,7 +276,7 @@ class TwoFactorDisableView(generics.GenericAPIView):
                     outcome='failure',
                 )
                 return Response(
-                    {'error': 'The verification code is invalid.'},
+                    {'error': 'The verification code is invalid.', 'code': 'invalid_two_factor_code'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -313,7 +325,7 @@ class TwoFactorRecoveryCodesView(generics.GenericAPIView):
                 outcome='failure',
             )
             return Response(
-                {'error': 'Password confirmation failed.'},
+                {'error': 'Password confirmation failed.', 'code': 'wrong_password'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -324,14 +336,17 @@ class TwoFactorRecoveryCodesView(generics.GenericAPIView):
             ).first()
             if security_settings is None:
                 return Response(
-                    {'error': 'Two-factor authentication is not enabled.'},
+                    {'error': 'Two-factor authentication is not enabled.', 'code': 'two_factor_not_enabled'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             try:
                 secret = decrypt_totp_secret(security_settings.encrypted_totp_secret)
             except InvalidToken:
                 return Response(
-                    {'error': 'Two-factor authentication could not be verified.'},
+                    {
+                        'error': 'Two-factor authentication could not be verified.',
+                        'code': 'two_factor_unverifiable',
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             if not consume_totp_code(
@@ -346,7 +361,7 @@ class TwoFactorRecoveryCodesView(generics.GenericAPIView):
                     outcome='failure',
                 )
                 return Response(
-                    {'error': 'The verification code is invalid.'},
+                    {'error': 'The verification code is invalid.', 'code': 'invalid_two_factor_code'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -407,7 +422,10 @@ class TwoFactorLoginView(generics.GenericAPIView):
                     outcome='failure',
                 )
                 return Response(
-                    {'error': 'Invalid or expired two-factor challenge.'},
+                    {
+                        'error': 'Invalid or expired two-factor challenge.',
+                        'code': 'invalid_two_factor_challenge',
+                    },
                     status=status.HTTP_401_UNAUTHORIZED,
                 )
 
@@ -450,7 +468,10 @@ class TwoFactorLoginView(generics.GenericAPIView):
                     details={'failed_attempts': challenge.failed_attempts},
                 )
                 return Response(
-                    {'error': 'Invalid or expired two-factor challenge.'},
+                    {
+                        'error': 'Invalid or expired two-factor challenge.',
+                        'code': 'invalid_two_factor_challenge',
+                    },
                     status=status.HTTP_401_UNAUTHORIZED,
                 )
 

@@ -88,7 +88,7 @@ class RegistrationConfirmSerializer(serializers.Serializer):
     def validate(self, attrs):
         invalid_link = serializers.ValidationError({
             'token': ['This email confirmation link is invalid or expired.']
-        })
+        }, code='invalid_link')
 
         try:
             user_id = force_str(urlsafe_base64_decode(attrs['uid']))
@@ -273,7 +273,7 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
     def validate(self, attrs):
         invalid_link = serializers.ValidationError({
             'token': ['This password reset link is invalid or expired.']
-        })
+        }, code='invalid_link')
 
         try:
             user_id = force_str(urlsafe_base64_decode(attrs['uid']))

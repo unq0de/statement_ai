@@ -47,7 +47,9 @@ It is a backend for developers who build budgeting apps, finance dashboards or d
 
 - PDF upload up to 10 MB, with checks of type, content and size
 - Background processing with a status you can follow
-- Automatic retries after temporary errors, and detection of stuck jobs
+- Automatic retries after temporary errors, retries on request, and detection of stuck jobs
+- The same file is never processed twice
+- Clients can ask what changed since their last visit
 - List, filter and sort statements, and download the original PDF
 - Delete one statement or all of them, including the files
 
@@ -56,6 +58,7 @@ It is a backend for developers who build budgeting apps, finance dashboards or d
 - Date, counterparty, description, amount, type and category of every transaction
 - 15 categories and 8 transaction types
 - A summary of up to three sentences for each statement
+- Period, balances, currency and bank, and a check that the balances add up
 - English results, whatever language the statement uses
 - Every row is checked before it is stored, and skipped rows are reported
 - Choice of Gemini model
@@ -63,15 +66,18 @@ It is a backend for developers who build budgeting apps, finance dashboards or d
 ### Transactions
 
 - One list across all statements
-- Text search, and filters by statement and category
+- Text search, and filters by statement, account, date and category
+- Corrected categories, also as a rule for all transactions of a payee
+- Several bank accounts, recognized without storing the account number
+- Transfers between own accounts are recognized or suggested, so they do not count as spending
 - Sorting by date or amount
 - Paging
 
 ### Accounts and security
 
 - Registration with email confirmation, and a new link on request
-- Login with short-lived access tokens and single-use refresh tokens
-- Logout from one session or from all sessions
+- Login with short-lived access tokens and refresh tokens that are replaced at every use
+- List of devices, and logout from one or all of them
 - Password reset by email, and configurable password rules
 - Two-factor authentication with an authenticator app and recovery codes
 - Rate limits, and login blocks after repeated failures

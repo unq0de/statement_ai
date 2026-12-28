@@ -46,17 +46,17 @@ Validation runs in this order, and the first failure wins:
 
 | Status | Body | Cause |
 | --- | --- | --- |
-| `400` | `{"error": "No file uploaded (field 'file' is required)."}` | No file part. |
-| `400` | `{"error": "Only PDF files are allowed."}` | Content type not accepted. |
-| `400` | `{"error": "Uploaded file is not a valid PDF."}` | Content check failed. |
-| `400` | `{"error": "File too large (max. 10 MB)."}` | Over the size limit. |
+| `400` | `{"error": "No file uploaded (field 'file' is required).", "code": "no_file"}` | No file part. |
+| `400` | `{"error": "Only PDF files are allowed.", "code": "unsupported_file_type"}` | Content type not accepted. |
+| `400` | `{"error": "Uploaded file is not a valid PDF.", "code": "invalid_pdf"}` | Content check failed. |
+| `400` | `{"error": "File too large (max. 10 MB).", "code": "file_too_large"}` | Over the size limit. |
 | `401` | `{"detail": "..."}` | Missing or invalid token. |
 | `409` | `{"error": "This file has already been uploaded.", "code": "duplicate_statement", "statement_id": 1}` | The same file already belongs to a statement of the user. Nothing is processed or counted. If that statement failed, [process it again](#process-a-failed-statement-again). |
-| `413` | `{"error": "Request body too large."}` | The request is larger than 11 MB. |
-| `429` | `{"error": "Rate limit exceeded."}` | More than 20 uploads in an hour. |
-| `429` | `{"error": "Monthly statement processing limit reached.", "limit": 20, "used": 20}` | `GEMINI_MONTHLY_LIMIT_PER_USER` reached. `Retry-After` counts down to the start of next month. |
-| `503` | `{"error": "The file could not be stored for processing."}` | Storing the file failed. |
-| `503` | `{"error": "Processing could not be queued.", "statement_id": 1, "processing_status": "failed"}` | The file was stored but the job could not be queued, for example because Redis is down. The statement stays as `failed`. |
+| `413` | `{"error": "Request body too large.", "code": "request_too_large"}` | The request is larger than 11 MB. |
+| `429` | `{"error": "Rate limit exceeded.", "code": "rate_limited"}` | More than 20 uploads in an hour. |
+| `429` | `{"error": "Monthly statement processing limit reached.", "code": "monthly_limit_reached", "limit": 20, "used": 20}` | `GEMINI_MONTHLY_LIMIT_PER_USER` reached. `Retry-After` counts down to the start of next month. |
+| `503` | `{"error": "The file could not be stored for processing.", "code": "storage_failed"}` | Storing the file failed. |
+| `503` | `{"error": "Processing could not be queued.", "code": "queue_failed", "statement_id": 1, "processing_status": "failed"}` | The file was stored but the job could not be queued, for example because Redis is down. The statement stays as `failed`. |
 
 The monthly limit counts accepted uploads per calendar month (UTC). Deleting a statement does not free up quota. A statement that finally fails is given back, and `GET /api/usage/` shows the current state. Two files count as the same only if every byte is equal; a statement downloaded twice from the bank can differ. The content type is whatever the client declares; the content check in step 3 is what actually guards against non-PDF data.
 
@@ -140,6 +140,7 @@ Authorization: Bearer <access_token>
 | Query parameter | Values | Default | Description |
 | --- | --- | --- | --- |
 | `processed` | `1`, `true`, `yes`, `on` for true; any other value is false | none | Filters on `is_processed`. |
+| `updated_since` | ISO 8601 time | none | Only statements changed since then. See [Find changes](#find-changes). |
 | `account_id` | integer | none | Only statements of this [account](accounts.md). |
 | `page`, `page_size` | integers | `1`, `50` | At most 200 entries per page. |
 | `ordering` | `uploaded_at`, `-uploaded_at` | `-uploaded_at` | Other values fall back to the default. |
@@ -154,6 +155,7 @@ curl "http://localhost:8001/api/statements/?processed=true" \
 ```json
 {
   "count": 1,
+  "synced_at": "2026-11-03T14:50:00Z",
   "next": null,
   "previous": null,
   "results": [
@@ -178,6 +180,28 @@ curl "http://localhost:8001/api/statements/?processed=true" \
   ]
 }
 ```
+
+The answer also contains `synced_at`, which you need to find changes later.
+
+## Find changes
+
+```http
+GET /api/statements/?updated_since=2026-11-03T14:47:12Z
+Authorization: Bearer <access_token>
+```
+
+A client that keeps a copy of the data does not have to load everything again:
+
+1. Load all statements and remember `synced_at` from the first page.
+2. Next time, send it as `updated_since`. `results` contains the statements that changed since then, and `deleted_ids` the IDs of those that were deleted.
+3. Load the transactions of the changed statements again. Replace all of them, because their IDs can change.
+4. Remember the new `synced_at` from the first page.
+
+`synced_at` is one minute in the past on purpose, so nothing is missed that is being saved at this moment. A statement can therefore show up twice; that does no harm. A time without a time zone is read as UTC. In a URL, write `+` as `%2B` or use `Z`.
+
+Deletions are remembered for 365 days. For an older `updated_since` the answer is `400` with the code `updated_since_too_old`: load everything again.
+
+Changes to accounts, own names and rules are not reported here. Their lists are short; load them completely.
 
 ## Retrieve one statement
 

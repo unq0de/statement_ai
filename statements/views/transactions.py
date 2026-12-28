@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from ..audit import record_audit_event
 from ..categories import set_category
 from ..models import BankStatement, CategoryRule, Transaction
-from ..query_params import query_bool, query_id, query_value
+from ..query_params import query_bool, query_date, query_id, query_value
 from ..serializers import (
     CategoryRuleSerializer,
     TransactionSerializer,
@@ -33,6 +33,14 @@ class TransactionListView(generics.ListAPIView):
         account_id = query_id(self.request, 'account_id')
         if account_id is not None:
             queryset = queryset.filter(statement__account_id=account_id)
+
+        date_from = query_date(self.request, 'date_from')
+        if date_from is not None:
+            queryset = queryset.filter(date__gte=date_from)
+
+        date_to = query_date(self.request, 'date_to')
+        if date_to is not None:
+            queryset = queryset.filter(date__lte=date_to)
 
         own_transfer = query_bool(self.request, 'own_transfer')
         if own_transfer is not None:

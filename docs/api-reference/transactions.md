@@ -18,6 +18,7 @@ Returns transactions across all of the user's statements page by page.
 | Query parameter | Description |
 | --- | --- |
 | `statement_id` | Only transactions of this statement. Must be an integer, otherwise `400`. |
+| `date_from`, `date_to` | Booking dates as `YYYY-MM-DD`, both inclusive. |
 | `account_id` | Only transactions of this [account](accounts.md). Must be an integer, otherwise `400`. |
 | `page`, `page_size` | Page number and size. 50 entries by default, at most 200. |
 | `own_transfer` | `true` or `false`. Only, or without, [transfers between own accounts](#transfers-between-own-accounts). |
