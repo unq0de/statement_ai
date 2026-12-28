@@ -74,6 +74,8 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {'socket_connect_timeout': 2, 'socket_timeout'
 # retained before it becomes eligible for deletion by the
 # `delete_expired_data` management command.
 DATA_RETENTION_DAYS = int(os.environ.get('DATA_RETENTION_DAYS') or 365)
+# How long clients can ask which statements were deleted. Only IDs are kept.
+DELETED_STATEMENT_RETENTION_DAYS = 365
 # Registrations that were never confirmed are deleted after this many days.
 UNCONFIRMED_ACCOUNT_RETENTION_DAYS = int(
     os.environ.get('UNCONFIRMED_ACCOUNT_RETENTION_DAYS') or 7
@@ -98,6 +100,16 @@ TWO_FACTOR_ENCRYPTION_KEYS = env_list('TWO_FACTOR_ENCRYPTION_KEY') or [
 ]
 # Changing this key invalidates all existing recovery codes.
 RECOVERY_CODE_KEY = os.environ.get('RECOVERY_CODE_KEY') or SECRET_KEY
+# Recognizes accounts by their number without storing it. Changing this key makes
+# all known accounts unrecognizable, so production needs one of its own that
+# does not change together with SECRET_KEY.
+ACCOUNT_NUMBER_KEY = os.environ.get('ACCOUNT_NUMBER_KEY', '')
+if not DEBUG and (len(ACCOUNT_NUMBER_KEY) < 32 or ACCOUNT_NUMBER_KEY == SECRET_KEY):
+    raise RuntimeError(
+        'ACCOUNT_NUMBER_KEY must be set in production to a random value of its own '
+        'with at least 32 characters. Never change it later.'
+    )
+ACCOUNT_NUMBER_KEY = ACCOUNT_NUMBER_KEY or f'{SECRET_KEY}:statement-ai-account-number'
 TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS = int(
     os.environ.get('TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS', '300')
 )
@@ -341,7 +353,7 @@ API_RATE_LIMITS = {
     'password_reset': {'limit': 5, 'window_seconds': 60 * 60},
     'password_reset_email': {'limit': 3, 'window_seconds': 60 * 60},
     'password_reset_confirm': {'limit': 10, 'window_seconds': 60 * 60},
-    'upload': {'limit': 5, 'window_seconds': 60 * 60},
+    'upload': {'limit': 20, 'window_seconds': 60 * 60},
 }
 
 CACHES = {
@@ -402,10 +414,18 @@ if not DEBUG:
             'REGISTRATION_CONFIRMATION_URL must be an absolute HTTPS URL in production.'
         )
 
+# Every refresh extends the login by this time.
+REFRESH_TOKEN_LIFETIME_DAYS = int(os.environ.get('REFRESH_TOKEN_LIFETIME_DAYS') or 30)
+if REFRESH_TOKEN_LIFETIME_DAYS < 1:
+    raise RuntimeError('REFRESH_TOKEN_LIFETIME_DAYS must be at least 1.')
+# A refresh may be repeated for this long, in case the answer was lost.
+REFRESH_TOKEN_GRACE_SECONDS = 60
+
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
-    # Every refresh returns a new refresh token and invalidates the old one.
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=REFRESH_TOKEN_LIFETIME_DAYS),
+    # Every refresh returns a new refresh token and invalidates the old one after
+    # the grace period. See statements/sessions.py.
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True,
     'AUTH_HEADER_TYPES': ('Bearer',),

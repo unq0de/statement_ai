@@ -51,6 +51,7 @@ jobs:
         env:
           DEBUG: '0'
           SECRET_KEY: ci-only-ci-only-ci-only-ci-only-ci-only-ci-only-0123456789
+          ACCOUNT_NUMBER_KEY: ci-only-account-number-key-0123456789abcdef
           GEMINI_API_KEY: ci-only
           REDIS_URL: redis://localhost:6379/1
           ALLOWED_HOSTS: api.example.com

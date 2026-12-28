@@ -7,7 +7,8 @@ from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
-from .models import BankStatement, UserSecuritySettings
+from .models import BankStatement, DeletedStatement, UserSecuritySettings
+from .sessions import end_all_sessions
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,13 @@ def delete_statement_file(sender, instance, **kwargs):
         transaction.on_commit(partial(delete_stored_file, instance.file.storage, instance.file.name))
 
 
+@receiver(post_delete, sender=BankStatement)
+def remember_deleted_statement(sender, instance, origin, **kwargs):
+    # Not when the whole account is deleted: nobody is left to be told.
+    if getattr(origin, 'model', type(origin)) is BankStatement:
+        DeletedStatement.objects.create(user_id=instance.user_id, statement_id=instance.pk)
+
+
 @receiver(pre_save, sender=OutstandingToken)
 def drop_raw_refresh_token(sender, instance, **kwargs):
     """Never store usable refresh tokens.
@@ -35,6 +43,16 @@ def drop_raw_refresh_token(sender, instance, **kwargs):
     would let anyone who can read the table log in as every active user.
     """
     instance.token = ''
+
+
+@receiver(post_save, sender=User)
+def end_sessions_after_password_change(sender, instance, created, **kwargs):
+    """The tokens are already invalid by then; this clears the list of sessions.
+
+    Django keeps the raw password on the instance only while it saves a new one.
+    """
+    if not created and instance._password is not None:
+        end_all_sessions(instance)
 
 
 @receiver(post_save, sender=User)

@@ -1,5 +1,8 @@
 """Security regression tests for accounts, login, tokens and the admin."""
 
+import time
+from datetime import timedelta
+from threading import Event, Thread
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -7,16 +10,21 @@ import pyotp
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.core.management import call_command
+from django.db import connection, transaction
+from django.test import TestCase, TransactionTestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
-from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+from rest_framework_simplejwt.tokens import RefreshToken
 
-from ..models import AuditEvent
+from ..models import AuditEvent, UserSession
 from ..two_factor import (
     create_login_challenge,
     encrypt_totp_secret,
     generate_recovery_codes,
     get_security_settings,
+    issue_token_pair,
 )
 
 User = get_user_model()
@@ -218,8 +226,6 @@ class LoginProtectionTests(AccountTestCase):
         self.assertEqual(response.status_code, 400)
 
     def authenticate_with_token(self):
-        from ..two_factor import issue_token_pair
-
         pair = issue_token_pair(self.user, get_security_settings(self.user).auth_version)
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {pair['access']}")
         return pair
@@ -283,8 +289,118 @@ class TokenLifecycleTests(AccountTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotEqual(response.data['refresh'], first)
+        self.expire_grace_period()
         self.assertEqual(self.refresh(first).status_code, 401)
         self.assertEqual(self.refresh(response.data['refresh']).status_code, 200)
+
+    def expire_grace_period(self):
+        BlacklistedToken.objects.update(blacklisted_at=timezone.now() - timedelta(seconds=61))
+
+    def test_repeating_a_refresh_after_a_lost_answer_keeps_the_user_logged_in(self):
+        first = self.authenticate()['refresh']
+        self.assertEqual(self.refresh(first).status_code, 200)  # The answer gets lost.
+
+        repeated = self.refresh(first)
+
+        self.assertEqual(repeated.status_code, 200)
+        self.assertEqual(self.refresh(repeated.data['refresh']).status_code, 200)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {repeated.data['access']}")
+        self.assertEqual(self.client.get('/api/auth/sessions/').data['count'], 1)
+
+    def test_grace_period_never_survives_a_logout(self):
+        for name, body in (('one', None), ('all', {'all': True})):
+            with self.subTest(name):
+                self.client.credentials()
+                first = self.authenticate()['refresh']
+                second = self.refresh(first).data['refresh']
+                self.assertEqual(
+                    self.post('/api/auth/logout/', body or {'refresh': second}).status_code, 200
+                )
+                self.client.credentials()
+                self.assertEqual(self.refresh(first).status_code, 401)
+                self.assertEqual(self.refresh(second).status_code, 401)
+
+    def test_refresh_token_lasts_30_days_by_default(self):
+        token = RefreshToken(self.authenticate()['refresh'])
+        self.assertEqual(token['exp'] - token['iat'], 30 * 24 * 3600)
+
+    def test_tokens_from_before_the_update_still_work(self):
+        pair = issue_token_pair(self.user, get_security_settings(self.user).auth_version)
+        response = self.refresh(pair['refresh'])
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(UserSession.objects.count(), 1)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {pair['access']}")
+        self.assertEqual(self.client.get('/api/statements/').status_code, 200)
+
+    def test_sessions_are_listed_with_device_and_can_be_ended(self):
+        phone = self.post('/api/auth/login/', {
+            'username': 'alice', 'password': PASSWORD, 'device_name': 'Phone',
+        }).data
+        self.authenticate(HTTP_USER_AGENT='Browser/1.0')
+
+        sessions = self.client.get('/api/auth/sessions/').data['results']
+        self.assertEqual(
+            [(row['device_name'], row['current']) for row in sessions],
+            [('Browser/1.0', True), ('Phone', False)],
+        )
+        self.assertTrue(all(row['last_used_at'] for row in sessions))
+        url = f"/api/auth/sessions/{sessions[1]['id']}/"
+        self.assertEqual(self.client.delete(url).status_code, 200)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+
+        self.assertEqual(self.client.get('/api/statements/').status_code, 200)
+        self.client.credentials()
+        self.assertEqual(self.refresh(phone['refresh']).status_code, 401)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {phone['access']}")
+        self.assertEqual(self.client.get('/api/statements/').status_code, 401)
+
+    def test_sessions_of_other_users_are_not_found(self):
+        User.objects.create_user('bob', 'bob@example.com', PASSWORD)
+        self.login('bob')
+        self.authenticate()
+
+        self.assertEqual(self.client.get('/api/auth/sessions/').data['count'], 1)
+        bobs = UserSession.objects.get(user__username='bob')
+        self.assertEqual(self.client.delete(f'/api/auth/sessions/{bobs.pk}/').status_code, 404)
+        self.assertTrue(UserSession.objects.filter(pk=bobs.pk).exists())
+
+    def test_new_password_ends_every_session(self):
+        first = self.authenticate()
+        self.refresh(first['refresh'])
+        self.post('/api/auth/password-reset/', {'email': 'alice@example.com'})
+        self.client.credentials()
+        response = self.post('/api/auth/password-reset/confirm/', {
+            **self.link_values(mail.outbox[0]), 'new_password': 'Another-Pass-987!',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(UserSession.objects.exists())
+        self.assertEqual(self.refresh(first['refresh']).status_code, 401)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {first['access']}")
+        self.assertEqual(self.client.get('/api/statements/').status_code, 401)
+
+    def test_login_that_needs_a_second_factor_starts_the_session_afterwards(self):
+        secret = self.enable_two_factor()
+        challenge = self.login().data['challenge']
+        self.assertFalse(UserSession.objects.exists())
+        self.assertFalse(OutstandingToken.objects.exists())
+
+        response = self.post('/api/auth/login/2fa/', {
+            'challenge': challenge, 'code': pyotp.TOTP(secret).now(), 'device_name': 'Phone',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(UserSession.objects.get().device_name, 'Phone')
+
+    def test_expired_sessions_are_hidden_and_cleaned_up(self):
+        self.login()
+        UserSession.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+        self.authenticate()
+
+        self.assertEqual(self.client.get('/api/auth/sessions/').data['count'], 1)
+        call_command('delete_expired_data', verbosity=0)
+        self.assertEqual(UserSession.objects.count(), 1)
 
     def test_logout_revokes_the_refresh_token(self):
         token = self.authenticate()['refresh']
@@ -315,6 +431,33 @@ class TokenLifecycleTests(AccountTestCase):
 
         self.assertGreaterEqual(OutstandingToken.objects.count(), 2)
         self.assertEqual(set(OutstandingToken.objects.values_list('token', flat=True)), {''})
+
+
+class ParallelRefreshTests(TransactionTestCase):
+    def test_refresh_during_a_password_change_does_not_deadlock(self):
+        cache.clear()
+        user = User.objects.create_user('alice', 'alice@example.com', PASSWORD)
+        login = APIClient().post('/api/auth/login/', {'username': 'alice', 'password': PASSWORD}).data
+        locked, results = Event(), []
+
+        def refresh():
+            locked.wait(5)
+            client = APIClient(raise_request_exception=False)
+            results.append(client.post('/api/auth/refresh/', {'refresh': login['refresh']}).status_code)
+            connection.close()
+
+        thread = Thread(target=refresh)
+        thread.start()
+        with transaction.atomic():
+            user = User.objects.select_for_update().get(pk=user.pk)
+            locked.set()
+            time.sleep(0.5)  # The refresh now holds everything it can get.
+            user.set_password('Another-Pass-987!')
+            user.save()
+        thread.join()
+
+        self.assertIn(results[0], (200, 401))
+        self.assertFalse(UserSession.objects.exists())
 
 
 class AdminLoginTests(AccountTestCase):

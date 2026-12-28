@@ -16,11 +16,30 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, Toke
 from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
 from rest_framework_simplejwt.utils import get_md5_hash_password
 
+from .account_numbers import mask_ibans, normalize_iban
 from .audit import record_audit_event
-from .models import BankStatement, Transaction, UserSecuritySettings
+from .models import (
+    Account,
+    BankStatement,
+    CategoryRule,
+    OwnName,
+    Transaction,
+    UserSecuritySettings,
+    UserSession,
+)
+from .query_params import MAX_ID
+from .services import ALLOWED_CATEGORIES
+from .sessions import (
+    DEVICE_NAME_LENGTH,
+    SESSION_CLAIM,
+    SessionRefreshToken,
+    continue_session,
+    start_session,
+)
 from .throttles import clear_failed_logins, record_failed_login
 from .tokens import email_confirmation_token_generator
-from .two_factor import create_login_challenge, get_security_settings
+from .two_factor import create_login_challenge, get_security_settings, issue_token_pair
+from .usage import lock_user
 
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
@@ -70,7 +89,7 @@ class RegistrationConfirmSerializer(serializers.Serializer):
     def validate(self, attrs):
         invalid_link = serializers.ValidationError({
             'token': ['This email confirmation link is invalid or expired.']
-        })
+        }, code='invalid_link')
 
         try:
             user_id = force_str(urlsafe_base64_decode(attrs['uid']))
@@ -96,25 +115,30 @@ class RegistrationConfirmSerializer(serializers.Serializer):
         return attrs
 
 
+class DeviceNameField(serializers.CharField):
+    """Shown in the list of sessions. Without it the User-Agent is used."""
+
+    def __init__(self, **kwargs):
+        super().__init__(
+            write_only=True, required=False, allow_blank=True, max_length=DEVICE_NAME_LENGTH, **kwargs
+        )
+
+
 class RateLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # Spaces are valid password characters; the reset form keeps them too.
         self.fields['password'].trim_whitespace = False
-
-    @classmethod
-    def get_token(cls, user):
-        token = super().get_token(user)
-        security_settings = get_security_settings(user)
-        token['auth_version'] = security_settings.auth_version
-        return token
+        self.fields['device_name'] = DeviceNameField()
 
     def validate(self, attrs):
         request = self.context.get('request')
         username = attrs.get('username', '')
 
         try:
-            token_pair = super().validate(attrs)
+            # Only checks the credentials. Tokens are issued below, once it is
+            # clear that this login needs no second factor.
+            super(TokenObtainPairSerializer, self).validate(attrs)
         except AuthenticationFailed:
             record_failed_login(request, username)
             record_audit_event(
@@ -168,10 +192,13 @@ class RateLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
             target_type='user',
             target_id=self.user.pk,
         )
-        return token_pair
+        session = start_session(self.user, request, attrs.get('device_name', ''))
+        return issue_token_pair(self.user, security_settings.auth_version, session)
 
 
 class PasswordRevokingTokenRefreshSerializer(TokenRefreshSerializer):
+    token_class = SessionRefreshToken
+
     def validate(self, attrs):
         try:
             refresh = self.token_class(attrs['refresh'])
@@ -196,7 +223,16 @@ class PasswordRevokingTokenRefreshSerializer(TokenRefreshSerializer):
         if token_version != current_version:
             raise InvalidToken('Token is invalid or expired.')
 
-        return super().validate(attrs)
+        with transaction.atomic():
+            lock_user(user)
+            if SESSION_CLAIM in refresh.payload:
+                session = continue_session(user, refresh.payload[SESSION_CLAIM])
+                if session is None:
+                    raise InvalidToken('Token is invalid or expired.')
+            else:  # Issued before sessions existed.
+                session = start_session(user, self.context.get('request'))
+            refresh.blacklist()
+            return issue_token_pair(user, current_version, session)
 
 
 class TwoFactorSetupSerializer(serializers.Serializer):
@@ -217,6 +253,7 @@ class TwoFactorLoginSerializer(serializers.Serializer):
     recovery_code = serializers.CharField(
         write_only=True, required=False, max_length=32
     )
+    device_name = DeviceNameField()
 
     def validate(self, attrs):
         if bool(attrs.get('code')) == bool(attrs.get('recovery_code')):
@@ -238,7 +275,7 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
     def validate(self, attrs):
         invalid_link = serializers.ValidationError({
             'token': ['This password reset link is invalid or expired.']
-        })
+        }, code='invalid_link')
 
         try:
             user_id = force_str(urlsafe_base64_decode(attrs['uid']))
@@ -275,29 +312,146 @@ class LogoutSerializer(serializers.Serializer):
         return attrs
 
 
+class UserSessionSerializer(serializers.ModelSerializer):
+    # True for the session that sent this request.
+    current = serializers.SerializerMethodField()
+
+    class Meta:
+        model = UserSession
+        fields = ['id', 'device_name', 'created_at', 'last_used_at', 'current']
+        read_only_fields = fields
+
+    def get_current(self, session) -> bool:
+        token = getattr(self.context.get('request'), 'auth', None)
+        return token is not None and token.get(SESSION_CLAIM) == session.pk
+
+
 class AccountDeleteSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False)
     # TOTP or recovery code. Required when two-factor authentication is enabled.
     code = serializers.CharField(write_only=True, required=False, max_length=32)
 
 
+class AccountSerializer(serializers.ModelSerializer):
+    # Only used to recognize the account. Never stored or returned in full.
+    iban = serializers.CharField(write_only=True, required=False, max_length=64)
+
+    class Meta:
+        model = Account
+        fields = ['id', 'name', 'last4', 'iban', 'created_at']
+        read_only_fields = ['id', 'last4', 'created_at']
+
+    def validate_name(self, value):
+        return mask_ibans(value)
+
+    def validate_iban(self, value):
+        iban = normalize_iban(value)
+        if iban is None:
+            raise serializers.ValidationError('This is not a valid IBAN.')
+        return iban
+
+
 class TransactionSerializer(serializers.ModelSerializer):
+    statement_id = serializers.IntegerField(read_only=True)
+    account_id = serializers.IntegerField(source='statement.account_id', read_only=True, allow_null=True)
+    matched_transaction_id = serializers.IntegerField(read_only=True, allow_null=True)
+    suggested_match_ids = serializers.SerializerMethodField()
+
     class Meta:
         model = Transaction
-        fields = ['id', 'date', 'payee_payer', 'description', 'amount', 'transaction_type', 'category']
+        fields = [
+            'id',
+            'statement_id',
+            'account_id',
+            'date',
+            'payee_payer',
+            'description',
+            'amount',
+            'transaction_type',
+            'category',
+            'category_edited',
+            'own_transfer',
+            'own_transfer_source',
+            'matched_transaction_id',
+            'suggested_match_ids',
+        ]
+
+    def get_suggested_match_ids(self, transaction) -> list[int]:
+        return [match.pk for match in transaction.suggested_matches.all()]
+
+
+class TransactionUpdateSerializer(serializers.Serializer):
+    """Needs the transaction to change as `transaction` in the context."""
+
+    category = serializers.ChoiceField(choices=ALLOWED_CATEGORIES, required=False)
+    # Also change the other transactions of the payee, now and in the future.
+    apply_to_payee = serializers.BooleanField(default=False)
+    # Null returns to the automatic rules.
+    own_transfer = serializers.BooleanField(required=False, allow_null=True)
+    matched_transaction_id = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=MAX_ID
+    )
+
+    def validate(self, attrs):
+        if not set(attrs) - {'apply_to_payee'}:
+            raise serializers.ValidationError('Provide at least one field to change.')
+        if attrs['apply_to_payee']:
+            if 'category' not in attrs:
+                raise serializers.ValidationError({'apply_to_payee': ['Only possible with a category.']})
+            if not self.context['transaction'].payee_payer:
+                raise serializers.ValidationError({'apply_to_payee': ['This transaction has no payee.']})
+        if attrs.get('matched_transaction_id') is not None and not attrs.get('own_transfer', True):
+            raise serializers.ValidationError(
+                {'matched_transaction_id': ['Only possible for an own transfer.']}
+            )
+        return attrs
+
+
+class OwnNameSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = OwnName
+        fields = ['id', 'name', 'created_at']
+        read_only_fields = ['id', 'created_at']
+
+    def validate_name(self, value):
+        return mask_ibans(value)
+
+
+class CategoryRuleSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CategoryRule
+        fields = ['id', 'payee', 'category', 'created_at']
+        read_only_fields = fields
+
 
 class BankStatementListSerializer(serializers.ModelSerializer):
+    account_id = serializers.IntegerField(read_only=True, allow_null=True)
+
     class Meta:
         model = BankStatement
         fields = [
             'id',
+            'account_id',
             'uploaded_at',
+            'updated_at',
             'processing_status',
+            'error_code',
             'is_processed',
             'skipped_transactions',
             'ai_evaluation',
+            'period_start',
+            'period_end',
+            'opening_balance',
+            'closing_balance',
+            'balance_matches',
+            'currency',
+            'bank_name',
         ]
         read_only_fields = fields
+
+
+class BankStatementUpdateSerializer(serializers.Serializer):
+    account_id = serializers.IntegerField(allow_null=True, min_value=1, max_value=MAX_ID)
 
 
 class BankStatementSerializer(BankStatementListSerializer):

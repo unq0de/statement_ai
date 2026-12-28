@@ -48,23 +48,30 @@ Requests pass three custom middlewares before they reach a view:
 2. `APIUsageTrackingMiddleware` stores one `APIUsageRecord` per request under `/api/` unless tracking is disabled or the request was rate-limited.
 3. `APIRateLimitMiddleware` applies the global limit and the per-endpoint limit, and answers `429` before any view code runs. It also covers the admin login.
 
-Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT that also compares the token's `auth_version` with the user's current value. Every view requires authentication by default, and the public endpoints opt out explicitly. A project-wide exception handler in `statements/exceptions.py` shapes error responses; see the [API reference](../api-reference/index.md#errors).
+Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT that also compares the token's `auth_version` with the user's current value and checks that its session still exists. Every view requires authentication by default, and the public endpoints opt out explicitly. A project-wide exception handler in `statements/exceptions.py` shapes error responses; see the [API reference](../api-reference/index.md#errors).
 
 ## Data model
 
 | Model | Purpose |
 | --- | --- |
-| `BankStatement` | One uploaded PDF: owner, file, `uploaded_at`, `processing_status`, `processing_error`, `processing_started_at`, `is_processed`, `skipped_transactions`, `ai_evaluation`. Deleting a row deletes the file through a signal. |
-| `MonthlyUploadCount` | Accepted uploads per user and month. Independent of whether the statements still exist. |
+| `BankStatement` | One uploaded PDF: owner, file, `uploaded_at`, `file_sha256` (unique per user), `processing_status`, `processing_error`, `error_code`, `retry_count`, `queued_at`, `processing_started_at`, `counted_month`, `is_processed`, `skipped_transactions`, `ai_evaluation`, and what is printed on the statement (period, balances, currency, bank). Deleting a row deletes the file through a signal. |
+| `Account` | A bank account of the user: name, last four characters and keyed hash of the IBAN. Statements keep existing without it. |
+| `DeletedStatement` | IDs of deleted statements, so clients can remove their copies. |
+| `MonthlyUploadCount` | Statements per user and month, without failed ones. Independent of whether the statements still exist. |
 | `Transaction` | One extracted transaction, belonging to a statement and deleted with it. |
+| `OwnName` | A name the user confirmed as their own. |
+| `CategoryRule` | The category a user wants for every transaction with a certain payee. Applied when a statement is stored. |
 | `APIUsageRecord` | One row per API request: route, method, status code, duration, request size. |
 | `GeminiUsageRecord` | One row per Gemini call: model, success or failure, token counts, duration, error class. |
 | `AuditEvent` | Security and data-change events with actor, target, outcome and details. |
 | `UserSecuritySettings` | Per-user email confirmation state, 2FA flag, encrypted TOTP secrets, last used TOTP counter and `auth_version`. |
+| `UserSession` | One login on one device: device name, last use and expiry. All its tokens carry its ID and stop working when the row is deleted. |
 | `TwoFactorRecoveryCode` | Hashed recovery codes with a used timestamp. |
 | `TwoFactorLoginChallenge` | Hashed one-time login challenges with expiry and a failed-attempt counter. |
 
 Migrations are in `statements/migrations/`. Refresh-token revocation uses the tables of SimpleJWT's `token_blacklist` app; the tokens themselves are not stored. Migration `0009` adds a unique index, so one email address can belong to only one active account. Usage records and audit events keep their rows when a user is deleted; the user reference is set to null.
+
+Transfers between own accounts are calculated in `transfers.py`. It always looks at all transactions of the user and starts from scratch, keeping only decisions of the user, so the result does not depend on the order of uploads. It runs in the same database transaction as the change that triggers it, while the user row is locked.
 
 Two details about `Transaction`: `transaction_type` has Django `choices`, but those are not enforced by the database, and `category` is a plain text field (maximum 60 characters, default `Uncategorized`). `services.py` enforces both lists before anything is stored.
 
@@ -122,12 +129,12 @@ Client            web                Redis        worker            Gemini      
 
 Step by step:
 
-1. **Validation.** The API checks content type, file signature and size. If `GEMINI_MONTHLY_LIMIT_PER_USER` is set, it checks the monthly counter while holding a row lock on the user, so concurrent uploads cannot slip past the cap.
+1. **Validation.** The API checks content type, file signature and size, and refuses a file whose SHA-256 the user already has. If `GEMINI_MONTHLY_LIMIT_PER_USER` is set, it checks the monthly counter while holding a row lock on the user, so concurrent uploads cannot slip past the cap.
 2. **Storage and queueing.** The file is saved, a `BankStatement` row is created as `pending`, and the Celery task is queued only after the database transaction commits. If queueing fails, the statement is marked `failed` and the client gets a `503`.
 3. **Extraction.** The worker sets the status to `processing`, reads the PDF and sends the raw bytes to Gemini with a fixed instruction and a JSON schema. There is no local PDF parsing or OCR. The request has a timeout, and the task has a hard time limit.
-4. **Parsing and storage.** The reply is parsed as JSON and each row is validated on its own; unusable rows are skipped and counted. In one database transaction, the statement's existing transactions are deleted and the new ones are inserted, and the evaluation is saved.
+4. **Parsing and storage.** The reply is parsed as JSON and each row is validated on its own; unusable rows are skipped and counted. In one database transaction, the statement's existing transactions are replaced and the evaluation is saved. The user's category rules are applied, and corrections of replaced transactions are carried over to the new ones with the same date and amount. The user row is locked meanwhile, so a rule saved at the same moment is not missed.
 5. **Completion.** The status becomes `completed`.
-6. **Failure.** Temporary errors (timeouts, Gemini overload, lost connections) trigger up to three retries with exponential backoff and jitter. Any other error, or the last failed retry, sets the status to `failed` with a generic message. A job for a statement that is already `completed` exits immediately. Every Gemini call, successful or not, is recorded in `GeminiUsageRecord` when tracking is on, so a statement that needed retries has several records.
+6. **Failure.** Temporary errors (timeouts, Gemini overload, lost connections) trigger up to three retries with exponential backoff and jitter. Any other error, or the last failed retry, sets the status to `failed` with an `error_code` and gives the statement back to the monthly limit. A job for a statement that is already `completed` exits immediately. Every Gemini call, successful or not, is recorded in `GeminiUsageRecord` when tracking is on, so a statement that needed retries has several records.
 
 Jobs are acknowledged late and rejected on worker loss, so a job whose worker dies is redelivered.
 

@@ -1,7 +1,8 @@
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
-from .models import UserSecuritySettings
+from .models import UserSecuritySettings, UserSession
+from .sessions import SESSION_CLAIM
 
 
 class SecurityVersionJWTAuthentication(JWTAuthentication):
@@ -22,4 +23,10 @@ class SecurityVersionJWTAuthentication(JWTAuthentication):
             raise AuthenticationFailed(
                 'Token is invalid or expired.', code='token_not_valid'
             )
+
+        # Tokens issued before sessions existed have no session ID.
+        if SESSION_CLAIM in validated_token and not UserSession.objects.filter(
+            user=user, pk=validated_token[SESSION_CLAIM]
+        ).exists():
+            raise AuthenticationFailed('Token is invalid or expired.', code='token_not_valid')
         return user

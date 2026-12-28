@@ -30,7 +30,7 @@ For switches, `1`, `true`, `yes` and `on` mean on. Any other value means off.
 | `GEMINI_API_KEY` | none | Key from [Google AI Studio](https://aistudio.google.com/apikey). Required when `DEBUG=0`; without it, processing fails. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model that reads the statements. |
 | `GEMINI_TIMEOUT_SECONDS` | `180` | Gives up on a Gemini request after this time. |
-| `GEMINI_MONTHLY_LIMIT_PER_USER` | `0` | Uploads per user and calendar month (UTC). `0` means no limit. Deleting statements does not reset the count. |
+| `GEMINI_MONTHLY_LIMIT_PER_USER` | `0` | Statements per user and calendar month (UTC). `0` means no limit. Deleting statements does not reset the count; statements that fail are not counted. |
 
 ## Redis and Celery
 
@@ -73,6 +73,7 @@ The `web` container runs gunicorn. These variables are read by the container sta
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `REFRESH_TOKEN_LIFETIME_DAYS` | `30` | A login ends after this many days without use, at least `1`. Every token refresh extends it. |
 | `PASSWORD_MIN_LENGTH` | `12` | Minimum password length. |
 | `PASSWORD_CHECK_USER_ATTRIBUTES` | `1` | Reject passwords too similar to the username or email. |
 | `PASSWORD_CHECK_COMMON` | `1` | Reject passwords on Django's common-password list. |
@@ -94,6 +95,12 @@ python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).de
 
 If you leave `TWO_FACTOR_ENCRYPTION_KEY` empty, the key is derived from `SECRET_KEY`, and rotating `SECRET_KEY` later makes enrolled authenticator devices unusable. To rotate the Fernet key itself, put the new key in front of the old one: `new,old`.
 
+## Bank accounts
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `ACCOUNT_NUMBER_KEY` | derived from `SECRET_KEY` with `DEBUG=1`, otherwise none | Key for the hashes that recognize account numbers. Required when `DEBUG=0`: at least 32 characters and different from `SECRET_KEY`. Never change it, or known accounts are no longer recognized and are created a second time. |
+
 ## Email
 
 | Variable | Default | Description |
@@ -114,7 +121,7 @@ If you leave `TWO_FACTOR_ENCRYPTION_KEY` empty, the key is derived from `SECRET_
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `DATA_RETENTION_DAYS` | `365` | Statements older than this are deleted with their PDFs and transactions. |
+| `DATA_RETENTION_DAYS` | `365` | Statements are deleted with their PDFs and transactions this many days after the **upload**, whatever period they cover. Users who want to compare several years need a higher value. |
 | `UNCONFIRMED_ACCOUNT_RETENTION_DAYS` | `7` | Accounts whose email was never confirmed are deleted after this time. |
 | `API_USAGE_TRACKING_ENABLED` | `1` | Records API and Gemini usage. Audit events are always recorded. |
 | `API_USAGE_RETENTION_DAYS` | `90` | Lifetime of API and Gemini usage records, at least `1`. |
@@ -126,6 +133,7 @@ With `DEBUG=0`, the application only starts if all of these are true:
 
 - `SECRET_KEY` is private and has at least 32 characters.
 - `ALLOWED_HOSTS` names at least one host and does not contain `*`.
+- `ACCOUNT_NUMBER_KEY` has at least 32 characters and is not the `SECRET_KEY`.
 - `GEMINI_API_KEY` is set.
 - `REDIS_URL` is set.
 - `EMAIL_HOST` is set and `DEFAULT_FROM_EMAIL` is not `webmaster@localhost`.
@@ -158,7 +166,7 @@ The limits are constants in the code, not environment variables: request limits 
 | 2FA setup, enable, disable, recovery codes | 10 per hour | User |
 | `DELETE /api/auth/account/` | 5 per hour | User |
 | `GET /api/auth/export/` | 5 per hour | User |
-| `POST /api/statements/upload/` | 5 per hour | User |
+| `POST /api/statements/upload/` | 20 per hour | User |
 
 A request counts for a user only if it carries a valid access token; otherwise it counts for the IP address. The counters live in Redis, or in each process separately if `REDIS_URL` is not set. Behind a reverse proxy, set `NUM_PROXIES` correctly, or all clients share the proxy's address.
 
@@ -170,8 +178,11 @@ These can only be changed in the code:
 | --- | --- |
 | Maximum upload size of 10 MB | `statements/views/statements.py` |
 | Maximum request size of 1 MB, 11 MB for uploads | `settings.py` |
+| Retries of a failed statement requested by the user: 3 | `statements/views/statements.py` |
+| IDs of deleted statements are kept for 365 days | `DELETED_STATEMENT_RETENTION_DAYS` in `settings.py` |
 | Page size of 50, at most 200 | `statements/pagination.py` |
-| Access token lifetime of 15 minutes, refresh token lifetime of 1 day | `SIMPLE_JWT` in `settings.py` |
+| Access token lifetime of 15 minutes | `SIMPLE_JWT` in `settings.py` |
+| A token refresh can be repeated for 60 seconds | `REFRESH_TOKEN_GRACE_SECONDS` in `settings.py` |
 | Retries after temporary errors: 3, with exponential backoff and jitter | `statements/tasks.py` |
 | Statement counted as stuck: 60 minutes in processing, or 1 day in the queue | `settings.py`, `statements/tasks.py` |
 | Worker concurrency of 2 | `docker-compose.yml` |

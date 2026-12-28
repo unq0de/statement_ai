@@ -11,6 +11,7 @@ This page describes how Statement AI protects financial data, and where the limi
 | Data | Location | Notes |
 | --- | --- | --- |
 | Refresh tokens | PostgreSQL | Only their ID and expiry, for revocation. |
+| Sessions | PostgreSQL | Device name (sent by the client, or the `User-Agent`), last use and expiry. No IP address. |
 | Users and passwords | PostgreSQL | Django's default password hashing. |
 | Statements, transactions, AI evaluations | PostgreSQL | Plain text columns. The application adds no field-level encryption. |
 | Uploaded PDFs | `media/` volume (`media_data` in Compose) | Stored unencrypted by the application under `statements/YYYY/MM/` with random names. The original filename is not kept. |
@@ -21,6 +22,12 @@ This page describes how Statement AI protects financial data, and where the limi
 
 Encryption of the database and of the media volume at rest is up to your infrastructure.
 
+## Account numbers
+
+Gemini reports the IBAN of a statement and, if printed, of the other side of each transaction. The API checks them, keeps an HMAC-SHA256 with `ACCOUNT_NUMBER_KEY` and, for own accounts, the last four characters, and drops the rest. A plain hash would not be enough, because valid IBANs can be tried one by one. The hash also contains the user ID, so equal numbers of different users cannot be linked.
+
+IBANs in texts from Gemini, such as `payee_payer` and `description`, and in names entered by the user are shortened to their last four characters before they are stored. This includes numbers that look like an IBAN but have a wrong checksum, because Gemini may misread a digit. Other references of the same form may therefore be shortened too. Transactions stored before this rule existed are not changed, and the uploaded PDFs still contain the full numbers.
+
 ## Data isolation
 
 Every `BankStatement` belongs to one Django user, and every `Transaction` belongs to a statement. The API views filter by the authenticated user before returning or deleting anything. Requesting someone else's statement or transaction returns `404`, the same as a missing one.
@@ -29,7 +36,7 @@ Every `BankStatement` belongs to one Django user, and every `Transaction` belong
 
 Every endpoint requires a valid JWT unless it is explicitly public (registration, confirmation, resend, login, 2FA login, refresh, password reset). A missing or invalid token returns `401 Unauthorized`.
 
-Tokens can be revoked. A password change or reset invalidates all existing tokens, and enabling or disabling 2FA and logging out everywhere do too, through an `auth_version` claim that is checked on every request. Each refresh token works once. The refresh endpoint applies the same checks and also refuses inactive or deleted users.
+Tokens can be revoked. A password change or reset invalidates all existing tokens, and enabling or disabling 2FA and logging out everywhere do too, through an `auth_version` claim that is checked on every request. Each refresh token is replaced when it is used and keeps working for another 60 seconds, so that a lost answer does not log the user out. This grace period ends at once when the session does. The refresh endpoint applies the same checks and also refuses inactive or deleted users.
 
 New accounts are inactive until the email address is confirmed. Accounts that an administrator disabled cannot use the confirmation flow to come back. One email address can belong to only one active account. Confirmation and password-reset links use different token types, are single-use, and expire after `PASSWORD_RESET_TIMEOUT` seconds (one hour by default). Their `uid` and `token` travel in the URL fragment, so browsers do not send them in HTTP requests or referrer headers.
 
@@ -102,13 +109,14 @@ The cleanup command `delete_expired_data` is started daily by the `beat` contain
 | Bank statements, with their PDFs and transactions | older than `DATA_RETENTION_DAYS`, measured from `uploaded_at` |
 | API usage records and Gemini usage records | older than `API_USAGE_RETENTION_DAYS` |
 | Audit events | older than `AUDIT_LOG_RETENTION_DAYS` |
-| 2FA login challenges and refresh-token records | expired |
+| IDs of deleted statements | older than 365 days |
+| 2FA login challenges, sessions and refresh-token records | expired |
 | Accounts that never confirmed their email | older than `UNCONFIRMED_ACCOUNT_RETENTION_DAYS` |
 | Stored PDFs without a statement | older than one day |
 
 Users can also erase data themselves. `DELETE /api/statements/<id>/` and `/api/statements/delete-all/` remove statements, and `DELETE /api/auth/account/` removes the user, statements, transactions and PDFs. Account deletion is a hard delete, not a soft delete. Usage records and audit events survive it with the user reference set to null.
 
-`GET /api/auth/export/` returns the user's profile, statements, audit events and usage records as JSON, which supports access and portability requests. It does not include password hashes or 2FA secrets.
+`GET /api/auth/export/` returns the user's profile, statements, bank accounts, own names, category rules, sessions, audit events and usage records as JSON, which supports access and portability requests. It does not include password hashes or 2FA secrets.
 
 ## Supabase
 
@@ -137,7 +145,7 @@ select tablename from pg_tables where schemaname = 'public' and not rowsecurity;
 
 - The Compose setup serves the API with gunicorn over plain HTTP; TLS termination is left to a reverse proxy in front of it.
 - Statements, transactions and PDFs are not encrypted by the application.
-- An access token stays valid for up to 15 minutes after a normal logout. Logging out everywhere ends it at once.
+- A stolen refresh token can be used for as long as the session lives. The user can see and end sessions, but there is no automatic detection of reuse.
 - Two-factor authentication cannot be made mandatory, not even for admins.
 - Uploaded files are not scanned for malware.
 

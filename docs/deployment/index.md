@@ -12,6 +12,7 @@ This page is for running Statement AI for real users. `docker-compose.yml` alrea
 
 - [ ] `DEBUG=0`. The application then refuses to start until every [required setting](../configuration/index.md#production-checks) is present.
 - [ ] `SECRET_KEY`, `TWO_FACTOR_ENCRYPTION_KEY` and `RECOVERY_CODE_KEY` are three different random values, stored in a safe place. The second one needs a [special format](../configuration/index.md#authentication-and-passwords). With separate keys you can replace `SECRET_KEY` after an incident without breaking 2FA.
+- [ ] `ACCOUNT_NUMBER_KEY` is a fourth random value and is backed up together with the database. It must never change.
 - [ ] `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` name your real domains.
 - [ ] `DATA_RETENTION_DAYS` is set on purpose. It decides how long statements are kept.
 - [ ] `.env` is readable only by the user who starts the containers.
