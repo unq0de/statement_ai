@@ -17,7 +17,8 @@ from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
 from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from .audit import record_audit_event
-from .models import BankStatement, Transaction, UserSecuritySettings, UserSession
+from .models import BankStatement, CategoryRule, Transaction, UserSecuritySettings, UserSession
+from .services import ALLOWED_CATEGORIES
 from .sessions import (
     DEVICE_NAME_LENGTH,
     SESSION_CLAIM,
@@ -320,9 +321,47 @@ class AccountDeleteSerializer(serializers.Serializer):
 
 
 class TransactionSerializer(serializers.ModelSerializer):
+    statement_id = serializers.IntegerField(read_only=True)
+
     class Meta:
         model = Transaction
-        fields = ['id', 'date', 'payee_payer', 'description', 'amount', 'transaction_type', 'category']
+        fields = [
+            'id',
+            'statement_id',
+            'date',
+            'payee_payer',
+            'description',
+            'amount',
+            'transaction_type',
+            'category',
+            'category_edited',
+        ]
+
+
+class TransactionUpdateSerializer(serializers.Serializer):
+    """Needs the transaction to change as `transaction` in the context."""
+
+    category = serializers.ChoiceField(choices=ALLOWED_CATEGORIES, required=False)
+    # Also change the other transactions of the payee, now and in the future.
+    apply_to_payee = serializers.BooleanField(default=False)
+
+    def validate(self, attrs):
+        if not set(attrs) - {'apply_to_payee'}:
+            raise serializers.ValidationError('Provide at least one field to change.')
+        if attrs['apply_to_payee']:
+            if 'category' not in attrs:
+                raise serializers.ValidationError({'apply_to_payee': ['Only possible with a category.']})
+            if not self.context['transaction'].payee_payer:
+                raise serializers.ValidationError({'apply_to_payee': ['This transaction has no payee.']})
+        return attrs
+
+
+class CategoryRuleSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CategoryRule
+        fields = ['id', 'payee', 'category', 'created_at']
+        read_only_fields = fields
+
 
 class BankStatementListSerializer(serializers.ModelSerializer):
     class Meta:
@@ -330,6 +369,7 @@ class BankStatementListSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'uploaded_at',
+            'updated_at',
             'processing_status',
             'error_code',
             'is_processed',

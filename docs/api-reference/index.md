@@ -8,7 +8,7 @@ This page covers what applies to every request. The endpoints themselves are des
 
 - [Authentication](authentication.md): registration, login, 2FA, logout, sessions, password reset
 - [Statements](statements.md): upload, status, retry, monthly usage, list, download, delete, AI evaluations
-- [Transactions](transactions.md): list, search and read
+- [Transactions](transactions.md): list, search, read and correct, category rules
 - [Account and privacy](account.md): data export and account deletion
 
 There is no OpenAPI specification; these pages are the reference.
@@ -47,7 +47,7 @@ Send no `Authorization` header to the public endpoints. Most of them also answer
 
 **Amounts.** `amount` is a decimal serialized as a string with two decimal places, for example `"-65.40"`.
 
-**Methods.** Other HTTP methods on the routes below return `405 Method Not Allowed`. There are no endpoints to create, edit or delete individual transactions.
+**Methods.** Other HTTP methods on the routes below return `405 Method Not Allowed`. Transactions cannot be created or deleted individually.
 
 ## Errors
 
@@ -118,6 +118,9 @@ Requests over a limit receive `429 Too Many Requests`, an `error` field and a `R
 | `GET` | `/api/statements/analytics/` | Yes | AI evaluations of processed statements |
 | `GET` | `/api/transactions/` | Yes | List, filter and search transactions |
 | `GET` | `/api/transactions/<id>/` | Yes | Retrieve one transaction |
+| `PATCH` | `/api/transactions/<id>/` | Yes | Correct the category |
+| `GET` | `/api/category-rules/` | Yes | List category rules |
+| `DELETE` | `/api/category-rules/<id>/` | Yes | Delete a category rule |
 | `GET` | `/health/` | No | Health probe for the database and cache. Outside `/api/`, so no authentication, rate limits or usage tracking. `200` with `{"status": "ok"}` when healthy, `503` otherwise |
 
 ## Related pages

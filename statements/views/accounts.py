@@ -17,6 +17,7 @@ from ..models import (
     APIUsageRecord,
     AuditEvent,
     BankStatement,
+    CategoryRule,
     GeminiUsageRecord,
     UserSecuritySettings,
     UserSession,
@@ -439,6 +440,9 @@ class DataExportView(generics.GenericAPIView):
                 }
                 for statement in statements
             ],
+            'category_rules': CategoryRule.objects.filter(user=user).order_by('id').values(
+                'id', 'payee', 'category', 'created_at'
+            ),
             'sessions': UserSession.objects.filter(user=user).order_by('-id').values(
                 'id', 'device_name', 'created_at', 'last_used_at', 'expires_at'
             ),

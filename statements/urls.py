@@ -23,9 +23,13 @@ from .views.statements import (
     StatementProcessingStatusView,
     StatementRetryView,
     StatementUploadView,
+    UsageView,
+)
+from .views.transactions import (
+    CategoryRuleDetailView,
+    CategoryRuleListView,
     TransactionDetailView,
     TransactionListView,
-    UsageView,
 )
 from .views.two_factor import (
     TwoFactorDisableView,
@@ -80,4 +84,6 @@ urlpatterns = [
     # Transactions
     path('transactions/', TransactionListView.as_view(), name='transaction_list'),
     path('transactions/<int:pk>/', TransactionDetailView.as_view(), name='transaction_detail'),
+    path('category-rules/', CategoryRuleListView.as_view(), name='category_rule_list'),
+    path('category-rules/<int:pk>/', CategoryRuleDetailView.as_view(), name='category_rule_detail'),
 ]

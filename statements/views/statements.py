@@ -2,25 +2,20 @@ import logging
 import math
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F
 from django.http import FileResponse, Http404
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import generics, permissions, status
-from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ..audit import record_audit_event
-from ..models import (
-    BankStatement,
-    Transaction,
-)
+from ..models import BankStatement
 from ..serializers import (
     BankStatementListSerializer,
     BankStatementSerializer,
-    TransactionSerializer,
 )
 from ..signals import delete_stored_file
 from ..tasks import (
@@ -40,24 +35,6 @@ logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_RETRIES = 3  # Per statement, requested by the user.
-MAX_ID = 2**63 - 1
-
-
-def _query_value(request, name):
-    """A query parameter that is safe to pass to PostgreSQL."""
-    value = request.query_params.get(name)
-    if value and '\0' in value:
-        raise ValidationError({name: ['Null characters are not allowed.']})
-    return value
-
-
-def _query_id(request, name):
-    value = _query_value(request, name)
-    if not value:
-        return None
-    if not value.isascii() or not value.isdigit() or int(value[:20]) > MAX_ID:
-        raise ValidationError({name: ['A valid ID is required.']})
-    return int(value)
 
 
 def _is_valid_pdf_file(file_obj):
@@ -350,45 +327,6 @@ class StatementProcessingStatusView(generics.GenericAPIView):
             },
             status=status.HTTP_200_OK,
         )
-
-
-class TransactionListView(generics.ListAPIView):
-
-    permission_classes = [permissions.IsAuthenticated]
-    serializer_class = TransactionSerializer
-
-    def get_queryset(self):
-        queryset = Transaction.objects.filter(statement__user=self.request.user)
-
-        statement_id = _query_id(self.request, 'statement_id')
-        if statement_id is not None:
-            queryset = queryset.filter(statement_id=statement_id)
-
-        category = _query_value(self.request, 'category')
-        if category:
-            queryset = queryset.filter(category__iexact=category)
-
-        search = _query_value(self.request, 'q')
-        if search:
-            queryset = queryset.filter(
-                Q(description__icontains=search) |
-                Q(payee_payer__icontains=search) |
-                Q(category__icontains=search)
-            )
-
-        ordering = self.request.query_params.get('ordering', '-date')
-        if ordering not in {'date', '-date', 'amount', '-amount'}:
-            ordering = '-date'
-        return queryset.order_by(ordering, '-id')
-
-
-class TransactionDetailView(generics.RetrieveAPIView):
-
-    permission_classes = [permissions.IsAuthenticated]
-    serializer_class = TransactionSerializer
-
-    def get_queryset(self):
-        return Transaction.objects.filter(statement__user=self.request.user)
 
 
 class AnalyticsView(generics.GenericAPIView):

@@ -159,6 +159,7 @@ curl "http://localhost:8001/api/statements/?processed=true" \
     {
       "id": 1,
       "uploaded_at": "2026-11-03T14:47:12Z",
+      "updated_at": "2026-11-03T14:47:58Z",
       "processing_status": "completed",
       "error_code": null,
       "is_processed": true,
@@ -243,6 +244,7 @@ Nothing is aggregated and no ordering is applied. Statements that are pending, f
 | --- | --- | --- |
 | `id` | integer | |
 | `uploaded_at` | datetime, UTC | Also the basis for the retention cleanup. |
+| `updated_at` | datetime, UTC | Last change of the statement or of one of its transactions. |
 | `processing_status` | string | `pending`, `processing`, `completed` or `failed`. |
 | `error_code` | string or null | Why processing failed. See [the values](#check-processing-status). |
 | `is_processed` | boolean | `true` once processing finished successfully. |

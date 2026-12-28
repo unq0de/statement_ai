@@ -4,7 +4,7 @@ title: Transaction Endpoints
 permalink: /api-reference/transactions/
 ---
 
-The transactions that Gemini extracted from the user's statements. Both endpoints require a login and are read-only. Transactions disappear when their statement is deleted.
+The transactions that Gemini extracted from the user's statements, and the corrections the user makes. Every endpoint requires a login. Transactions disappear when their statement is deleted.
 
 ## List transactions
 
@@ -42,12 +42,14 @@ curl -G http://localhost:8001/api/transactions/ \
   "results": [
     {
       "id": 12,
+      "statement_id": 1,
       "date": "2026-10-05",
       "payee_payer": "Supermarket",
       "description": "Weekly groceries",
       "amount": "-65.40",
       "transaction_type": "CARD_PAYMENT",
-      "category": "Groceries & Food"
+      "category": "Groceries & Food",
+      "category_edited": false
     }
   ]
 }
@@ -62,17 +64,62 @@ Authorization: Bearer <access_token>
 
 Returns one transaction in the shape above. `404` if it does not exist or belongs to another user.
 
+## Correct a transaction
+
+```http
+PATCH /api/transactions/<id>/
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `category` | string | One of the [categories](#transaction-fields). |
+| `apply_to_payee` | boolean | Default `false`. Only together with `category`. |
+
+```json
+{ "category": "Shopping & Retail", "apply_to_payee": true }
+```
+
+`200 OK` with the changed transaction. `400` for an unknown category or when nothing is changed.
+
+With `apply_to_payee`, all of the user's transactions with the same `payee_payer` get the category, and a rule is saved for statements processed later. Upper and lower case and extra spaces make no difference; otherwise the name must be the same. Transactions for which the user chose a different category one by one keep it. Using it again for the same payee replaces the rule. `400` if the transaction has no payee.
+
+Corrections are kept when a statement is processed again.
+
+## Category rules
+
+```http
+GET /api/category-rules/
+Authorization: Bearer <access_token>
+```
+
+Returns the saved rules page by page.
+
+```json
+{ "id": 3, "payee": "Supermarket", "category": "Groceries & Food", "created_at": "2026-11-03T14:47:12Z" }
+```
+
+```http
+DELETE /api/category-rules/<id>/
+Authorization: Bearer <access_token>
+```
+
+`200 OK`: `{"message": "The rule has been deleted."}`. Categories that the rule has already set stay as they are.
+
 ## Transaction fields
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `id` | integer | Primary key. |
+| `id` | integer | Primary key. Changes when the statement is processed again. |
+| `statement_id` | integer | The statement it comes from. |
 | `date` | string | Booking date, `YYYY-MM-DD`. |
 | `payee_payer` | string | Counterparty name. May be empty. |
 | `description` | string | Short English description of the booking. |
 | `amount` | string | Decimal with two places. Negative for outgoing money, positive for incoming. |
 | `transaction_type` | string | One of the values below. |
 | `category` | string | One of the categories below. |
+| `category_edited` | boolean | `true` if the user chose the category for this transaction. |
 
 **Transaction types:** `INCOME`, `TRANSFER_OUT`, `TRANSFER_IN`, `DIRECT_DEBIT`, `STANDING_ORDER`, `CARD_PAYMENT`, `ATM_WITHDRAWAL`, `FEE_CHARGE`.
 

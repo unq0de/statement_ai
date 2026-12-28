@@ -109,7 +109,7 @@ The cleanup command `delete_expired_data` is started daily by the `beat` contain
 
 Users can also erase data themselves. `DELETE /api/statements/<id>/` and `/api/statements/delete-all/` remove statements, and `DELETE /api/auth/account/` removes the user, statements, transactions and PDFs. Account deletion is a hard delete, not a soft delete. Usage records and audit events survive it with the user reference set to null.
 
-`GET /api/auth/export/` returns the user's profile, statements, sessions, audit events and usage records as JSON, which supports access and portability requests. It does not include password hashes or 2FA secrets.
+`GET /api/auth/export/` returns the user's profile, statements, category rules, sessions, audit events and usage records as JSON, which supports access and portability requests. It does not include password hashes or 2FA secrets.
 
 ## Supabase
 

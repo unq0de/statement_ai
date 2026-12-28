@@ -37,8 +37,11 @@ class MonthlyLimitReached(Exception):
 
 
 def lock_user(user):
-    """Serialize uploads and retries of one user until the transaction ends."""
-    User.objects.select_for_update().get(pk=user.pk)
+    """Serialize changes to the data of one user until the transaction ends.
+
+    Accepts a user or an ID. Does nothing if the account was just deleted.
+    """
+    User.objects.select_for_update().filter(pk=getattr(user, 'pk', user)).first()
 
 
 def count_statement(statement):

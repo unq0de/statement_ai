@@ -10,6 +10,14 @@ def statement_upload_path(instance, filename):
     return f'statements/{timezone.now():%Y/%m}/{uuid.uuid4().hex}.pdf'
 
 
+class BankStatementQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        """Clients find changed statements by `updated_at`, so every change
+        moves it. Without arguments only the time is updated."""
+        kwargs.setdefault('updated_at', timezone.now())
+        return super().update(**kwargs)
+
+
 class BankStatement(models.Model):
     PROCESSING_STATUS_CHOICES = [
         ('pending', 'Pending'),
@@ -30,6 +38,8 @@ class BankStatement(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='statements')
     file = models.FileField(upload_to=statement_upload_path)
     uploaded_at = models.DateTimeField(auto_now_add=True)
+    # Also changes with the transactions of the statement.
+    updated_at = models.DateTimeField(default=timezone.now, editable=False)
     processing_status = models.CharField(
         max_length=16,
         choices=PROCESSING_STATUS_CHOICES,
@@ -50,18 +60,27 @@ class BankStatement(models.Model):
     skipped_transactions = models.PositiveIntegerField(default=0)
     ai_evaluation = models.TextField(blank=True, null=True)
 
+    objects = BankStatementQuerySet.as_manager()
+
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=['user', 'file_sha256'], name='unique_file_per_user'),
         ]
+        indexes = [models.Index(fields=['user', 'updated_at'])]
 
     def __str__(self):
         return f"Statement ({self.user.username}) - {self.uploaded_at.strftime('%Y-%m-%d %H:%M')}"
 
+    def save(self, *args, update_fields=None, **kwargs):
+        self.updated_at = timezone.now()
+        if update_fields is not None:
+            update_fields = {*update_fields, 'updated_at'}
+        super().save(*args, update_fields=update_fields, **kwargs)
+
 
 class MonthlyUploadCount(models.Model):
-    """Statements per calendar month, without failed ones. Survives the deletion of statements, so
-    deleting them does not reset the monthly processing limit."""
+    """Statements per calendar month, without failed ones. Survives the deletion
+    of statements, so deleting them does not reset the monthly limit."""
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='monthly_upload_counts')
     month = models.DateField()
@@ -92,9 +111,36 @@ class Transaction(models.Model):
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     transaction_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
     category = models.CharField(max_length=60, default='Uncategorized')
+    # Chosen by the user for this transaction, not by Gemini or a rule.
+    category_edited = models.BooleanField(default=False)
 
     def __str__(self):
         return f"{self.date} | {self.category} | ${self.amount} ({self.transaction_type})"
+
+    @property
+    def has_user_decision(self):
+        return self.category_edited
+
+    def copy_user_decisions_to(self, other):
+        if self.category_edited:
+            other.category = self.category
+            other.category_edited = True
+
+
+class CategoryRule(models.Model):
+    """The category the user wants for every transaction with this payee."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='category_rules')
+    payee = models.CharField(max_length=255)
+    # See categories.normalize_name().
+    payee_key = models.CharField(max_length=255)
+    category = models.CharField(max_length=60)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'payee_key'], name='unique_category_rule_per_payee'),
+        ]
 
 
 class APIUsageRecord(models.Model):

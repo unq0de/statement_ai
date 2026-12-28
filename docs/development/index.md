@@ -65,6 +65,8 @@ The tests cover:
 - account takeover, reactivation, token reuse and admin login
 - removal of files on every kind of deletion
 - malformed AI output, timeouts and stuck jobs
+- duplicates, retries and the monthly usage
+- corrected categories and what survives processing again
 - production settings that must stop the start
 
 ## Test PDFs
@@ -112,10 +114,12 @@ statement_ai/                    Django project
 └── wsgi.py
 statements/                      The application
 ├── models.py                    Statements, transactions, usage, audit and 2FA models
-├── views/                       API views: accounts, two_factor, statements, health
+├── views/                       API views: accounts, two_factor, statements, transactions, health
+├── query_params.py              Checked query parameters
 ├── urls.py                      Route table for /api/
 ├── serializers.py               Serializers, login and refresh logic
 ├── services.py                  Gemini request, validation and storage of the answer
+├── categories.py                Corrected categories and rules per payee
 ├── tasks.py                     Processing, emails and scheduled jobs
 ├── signals.py                   File removal, token storage, end of confirmation
 ├── tokens.py                    Email confirmation tokens

@@ -52,7 +52,7 @@ Transactions from all statements are available in one list. It can be:
 - sorted by date or amount, in both directions
 - read page by page, with up to 200 entries per page
 
-Transactions are read-only.
+Users can correct the category of a transaction, for this one or for every transaction of the same payee. In the second case the API remembers the choice for future statements. Gemini never overwrites a category the user has chosen.
 
 ## Accounts and security
 
@@ -100,7 +100,7 @@ Transactions are read-only.
 
 - It does not read PDFs locally. Every file is sent in full to Google Gemini.
 - It does not calculate totals, averages or budgets.
-- It does not let users create, edit or delete single transactions.
+- It does not let users create or delete single transactions, or change their date, amount or text.
 - It recognizes duplicates only if the files are identical. Two different PDFs of the same month become two statements.
 - It has no endpoint to change a username, email address or password while logged in. A password is changed through the reset email.
 - It does not scan files for malware.

@@ -12,7 +12,9 @@ from google import genai as google_genai
 from google.genai import errors as genai_errors
 from google.genai import types
 
+from .categories import carry_over_decisions, load_rules, normalize_name
 from .models import GeminiUsageRecord, Transaction
+from .usage import lock_user
 
 logger = logging.getLogger(__name__)
 
@@ -230,7 +232,7 @@ def _parse_amount(value):
         raise ValueError('amount') from error
 
 
-def _build_transaction(statement, row):
+def _build_transaction(statement, row, rules):
     """Raise ValueError naming the field that makes the row unusable."""
     if not isinstance(row, dict):
         raise ValueError('row')
@@ -243,16 +245,33 @@ def _build_transaction(statement, row):
     if transaction_type not in ALLOWED_TYPES:
         raise ValueError('transaction_type')
 
+    payee = _clean_text(row.get('payee_payer'), MAX_PAYEE_LENGTH)
     category = row.get('category')
+    if category not in ALLOWED_CATEGORIES:
+        category = DEFAULT_CATEGORY
     return Transaction(
         statement=statement,
         date=booked_on,
         amount=_parse_amount(row.get('amount')),
-        payee_payer=_clean_text(row.get('payee_payer'), MAX_PAYEE_LENGTH),
+        payee_payer=payee,
         description=_clean_text(row.get('description'), MAX_DESCRIPTION_LENGTH),
         transaction_type=transaction_type,
-        category=category if category in ALLOWED_CATEGORIES else DEFAULT_CATEGORY,
+        category=rules.get(normalize_name(payee), category) if payee else category,
     )
+
+
+def _build_transactions(statement, rows):
+    rules = load_rules(statement.user_id)
+    transactions = []
+    for index, row in enumerate(rows):
+        try:
+            transactions.append(_build_transaction(statement, row, rules))
+        except ValueError as error:
+            # Name the field only. The values are the user's financial data.
+            logger.warning(
+                'Skipping transaction %d in statement %s: invalid %s.', index, statement.pk, error
+            )
+    return transactions
 
 
 def process_pdf_statement_with_gemini(statement):
@@ -263,17 +282,11 @@ def process_pdf_statement_with_gemini(statement):
     """
     data = _parse_answer(_request_extraction(statement))
 
-    transactions = []
-    for index, row in enumerate(data['transactions']):
-        try:
-            transactions.append(_build_transaction(statement, row))
-        except ValueError as error:
-            # Name the field only. The values are the user's financial data.
-            logger.warning(
-                'Skipping transaction %d in statement %s: invalid %s.', index, statement.pk, error
-            )
-
     with db_transaction.atomic():
+        # Rules and decisions of the user cannot change while they are applied.
+        lock_user(statement.user_id)
+        transactions = _build_transactions(statement, data['transactions'])
+        carry_over_decisions(Transaction.objects.filter(statement=statement), transactions)
         Transaction.objects.filter(statement=statement).delete()
         statement.ai_evaluation = _clean_text(data.get('ai_evaluation'), MAX_EVALUATION_LENGTH)
         statement.skipped_transactions = len(data['transactions']) - len(transactions)

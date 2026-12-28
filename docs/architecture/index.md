@@ -57,6 +57,7 @@ Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT 
 | `BankStatement` | One uploaded PDF: owner, file, `uploaded_at`, `file_sha256` (unique per user), `processing_status`, `processing_error`, `error_code`, `retry_count`, `queued_at`, `processing_started_at`, `counted_month`, `is_processed`, `skipped_transactions`, `ai_evaluation`. Deleting a row deletes the file through a signal. |
 | `MonthlyUploadCount` | Statements per user and month, without failed ones. Independent of whether the statements still exist. |
 | `Transaction` | One extracted transaction, belonging to a statement and deleted with it. |
+| `CategoryRule` | The category a user wants for every transaction with a certain payee. Applied when a statement is stored. |
 | `APIUsageRecord` | One row per API request: route, method, status code, duration, request size. |
 | `GeminiUsageRecord` | One row per Gemini call: model, success or failure, token counts, duration, error class. |
 | `AuditEvent` | Security and data-change events with actor, target, outcome and details. |
@@ -126,7 +127,7 @@ Step by step:
 1. **Validation.** The API checks content type, file signature and size, and refuses a file whose SHA-256 the user already has. If `GEMINI_MONTHLY_LIMIT_PER_USER` is set, it checks the monthly counter while holding a row lock on the user, so concurrent uploads cannot slip past the cap.
 2. **Storage and queueing.** The file is saved, a `BankStatement` row is created as `pending`, and the Celery task is queued only after the database transaction commits. If queueing fails, the statement is marked `failed` and the client gets a `503`.
 3. **Extraction.** The worker sets the status to `processing`, reads the PDF and sends the raw bytes to Gemini with a fixed instruction and a JSON schema. There is no local PDF parsing or OCR. The request has a timeout, and the task has a hard time limit.
-4. **Parsing and storage.** The reply is parsed as JSON and each row is validated on its own; unusable rows are skipped and counted. In one database transaction, the statement's existing transactions are deleted and the new ones are inserted, and the evaluation is saved.
+4. **Parsing and storage.** The reply is parsed as JSON and each row is validated on its own; unusable rows are skipped and counted. In one database transaction, the statement's existing transactions are replaced and the evaluation is saved. The user's category rules are applied, and corrections of replaced transactions are carried over to the new ones with the same date and amount. The user row is locked meanwhile, so a rule saved at the same moment is not missed.
 5. **Completion.** The status becomes `completed`.
 6. **Failure.** Temporary errors (timeouts, Gemini overload, lost connections) trigger up to three retries with exponential backoff and jitter. Any other error, or the last failed retry, sets the status to `failed` with an `error_code` and gives the statement back to the monthly limit. A job for a statement that is already `completed` exits immediately. Every Gemini call, successful or not, is recorded in `GeminiUsageRecord` when tracking is on, so a statement that needed retries has several records.
 
