@@ -56,6 +56,10 @@ Transactions from all statements are available in one list. It can be:
 
 Users can correct the category of a transaction, for this one or for every transaction of the same payee. In the second case the API remembers the choice for future statements. Gemini never overwrites a category the user has chosen.
 
+## Bank accounts
+
+Users can have several bank accounts. The API recognizes the account of a statement by its IBAN and creates unknown accounts by itself. Users can rename accounts, add them by hand, assign statements themselves, and filter statements and transactions by account. Deleting an account keeps its statements. Only the last four characters of the number are kept.
+
 ## Accounts and security
 
 **Registration.** New accounts must confirm their email address. The link works once and expires after an hour. Users can request a new one. Accounts that are never confirmed are deleted after a week.

@@ -15,6 +15,7 @@ from ..two_factor import decrypt_totp_secret, encrypt_totp_secret, hash_recovery
 PRODUCTION = {
     'DEBUG': '0',
     'SECRET_KEY': 'k' * 60 + '0123456789',
+    'ACCOUNT_NUMBER_KEY': 'a' * 40,
     'GEMINI_API_KEY': 'real-looking-key',
     'REDIS_URL': 'redis://redis:6379/1',
     'ALLOWED_HOSTS': 'api.example.com, .example.org',
@@ -56,6 +57,9 @@ class ProductionSettingsTests(SimpleTestCase):
             {'SECRET_KEY': 'fallback-secret-key', 'DEBUG': '1'},
             {'SECRET_KEY': None, 'DEBUG': '1'},
             {'GEMINI_API_KEY': 'your-gemini-api-key'},
+            {'ACCOUNT_NUMBER_KEY': None},
+            {'ACCOUNT_NUMBER_KEY': 'too-short'},
+            {'ACCOUNT_NUMBER_KEY': PRODUCTION['SECRET_KEY']},
             {'ALLOWED_HOSTS': ''},
             {'ALLOWED_HOSTS': '*'},
             {'POSTGRES_PASSWORD': None},

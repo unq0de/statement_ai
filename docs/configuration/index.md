@@ -95,6 +95,12 @@ python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).de
 
 If you leave `TWO_FACTOR_ENCRYPTION_KEY` empty, the key is derived from `SECRET_KEY`, and rotating `SECRET_KEY` later makes enrolled authenticator devices unusable. To rotate the Fernet key itself, put the new key in front of the old one: `new,old`.
 
+## Bank accounts
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `ACCOUNT_NUMBER_KEY` | derived from `SECRET_KEY` with `DEBUG=1`, otherwise none | Key for the hashes that recognize account numbers. Required when `DEBUG=0`: at least 32 characters and different from `SECRET_KEY`. Never change it, or known accounts are no longer recognized and are created a second time. |
+
 ## Email
 
 | Variable | Default | Description |
@@ -127,6 +133,7 @@ With `DEBUG=0`, the application only starts if all of these are true:
 
 - `SECRET_KEY` is private and has at least 32 characters.
 - `ALLOWED_HOSTS` names at least one host and does not contain `*`.
+- `ACCOUNT_NUMBER_KEY` has at least 32 characters and is not the `SECRET_KEY`.
 - `GEMINI_API_KEY` is set.
 - `REDIS_URL` is set.
 - `EMAIL_HOST` is set and `DEFAULT_FROM_EMAIL` is not `webmaster@localhost`.

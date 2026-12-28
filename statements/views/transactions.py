@@ -22,11 +22,15 @@ class TransactionListView(generics.ListAPIView):
     serializer_class = TransactionSerializer
 
     def get_queryset(self):
-        queryset = Transaction.objects.filter(statement__user=self.request.user)
+        queryset = Transaction.objects.for_api().filter(statement__user=self.request.user)
 
         statement_id = query_id(self.request, 'statement_id')
         if statement_id is not None:
             queryset = queryset.filter(statement_id=statement_id)
+
+        account_id = query_id(self.request, 'account_id')
+        if account_id is not None:
+            queryset = queryset.filter(statement__account_id=account_id)
 
         category = query_value(self.request, 'category')
         if category:
@@ -52,13 +56,13 @@ class TransactionDetailView(generics.RetrieveAPIView):
     serializer_class = TransactionSerializer
 
     def get_queryset(self):
-        return Transaction.objects.filter(statement__user=self.request.user)
+        return Transaction.objects.for_api().filter(statement__user=self.request.user)
 
     def patch(self, request, *args, **kwargs):
         with db_transaction.atomic():
             lock_user(request.user)
             transaction = get_object_or_404(
-                self.get_queryset().select_related('statement'), pk=self.kwargs['pk']
+                self.get_queryset(), pk=self.kwargs['pk']
             )
             serializer = TransactionUpdateSerializer(
                 data=request.data, context={**self.get_serializer_context(), 'transaction': transaction}

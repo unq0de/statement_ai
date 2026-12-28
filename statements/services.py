@@ -13,6 +13,8 @@ from google import genai as google_genai
 from google.genai import errors as genai_errors
 from google.genai import types
 
+from .account_numbers import mask_ibans, normalize_iban
+from .accounts import account_for_iban
 from .categories import carry_over_decisions, load_rules, normalize_name
 from .models import BankStatement, GeminiUsageRecord, Transaction
 from .usage import lock_user
@@ -72,13 +74,16 @@ Rules:
    transactions. Dates as YYYY-MM-DD, "currency" as the three-letter ISO code.
    Balances are negative if the account is overdrawn or money is owed, for
    example when marked with "S", "D", "Soll" or a minus sign.
+10. "account_iban": the IBAN of the account the statement belongs to, only if
+   it is printed in full, otherwise null. Never the IBAN of a counterparty or
+   of the bank itself.
 """.strip()
 
 RESPONSE_SCHEMA = {
     'type': 'object',
     'required': [
         'is_bank_statement', 'ai_evaluation', 'period_start', 'period_end', 'opening_balance',
-        'closing_balance', 'currency', 'bank_name', 'transactions',
+        'closing_balance', 'currency', 'bank_name', 'account_iban', 'transactions',
     ],
     'properties': {
         'is_bank_statement': {'type': 'boolean'},
@@ -89,6 +94,7 @@ RESPONSE_SCHEMA = {
         'closing_balance': {'type': ['number', 'null']},
         'currency': {'type': ['string', 'null']},
         'bank_name': {'type': ['string', 'null']},
+        'account_iban': {'type': ['string', 'null']},
         'transactions': {
             'type': 'array',
             'items': {
@@ -233,8 +239,11 @@ def _parse_answer(text):
 
 
 def _clean_text(value, max_length):
-    # PostgreSQL cannot store NUL characters.
-    return value.replace('\0', '').strip()[:max_length] if isinstance(value, str) else ''
+    if not isinstance(value, str):
+        return ''
+    # PostgreSQL cannot store NUL characters. Mask before cutting, because half
+    # an IBAN would no longer be recognized.
+    return mask_ibans(value.replace('\0', '')).strip()[:max_length]
 
 
 def _parse_amount(value):
@@ -326,6 +335,16 @@ def _build_transactions(statement, rows):
     return transactions
 
 
+def _assign_account(statement, iban):
+    if iban is None:
+        return
+    # The object was loaded before Gemini was asked. The user may have chosen an
+    # account since then.
+    unassigned = BankStatement.objects.filter(pk=statement.pk, account_edited=False)
+    if unassigned.exists():
+        unassigned.update(account=account_for_iban(statement.user_id, iban))
+
+
 def process_pdf_statement_with_gemini(statement):
     """Extract the transactions of a statement with Gemini and store them.
 
@@ -350,6 +369,7 @@ def process_pdf_statement_with_gemini(statement):
         statement.save(
             update_fields=['ai_evaluation', 'skipped_transactions', 'is_processed', *details]
         )
+        _assign_account(statement, normalize_iban(data.get('account_iban')))
         Transaction.objects.bulk_create(transactions)
 
     return statement

@@ -2,8 +2,9 @@ import logging
 import math
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Prefetch
 from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import generics, permissions, status
@@ -12,10 +13,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ..audit import record_audit_event
-from ..models import BankStatement
+from ..models import Account, BankStatement, Transaction
+from ..query_params import query_id
 from ..serializers import (
     BankStatementListSerializer,
     BankStatementSerializer,
+    BankStatementUpdateSerializer,
 )
 from ..signals import delete_stored_file
 from ..tasks import (
@@ -126,6 +129,10 @@ class StatementListView(generics.ListAPIView):
         if processed_value is not None:
             queryset = queryset.filter(is_processed=processed_value.lower() in {'1', 'true', 'yes', 'on'})
 
+        account_id = query_id(self.request, 'account_id')
+        if account_id is not None:
+            queryset = queryset.filter(account_id=account_id)
+
         ordering = self.request.query_params.get('ordering', '-uploaded_at')
         if ordering not in {'uploaded_at', '-uploaded_at'}:
             ordering = '-uploaded_at'
@@ -139,7 +146,32 @@ class StatementDetailView(generics.RetrieveDestroyAPIView):
     serializer_class = BankStatementSerializer
 
     def get_queryset(self):
-        return BankStatement.objects.filter(user=self.request.user)
+        return BankStatement.objects.filter(user=self.request.user).prefetch_related(
+            Prefetch('transactions', queryset=Transaction.objects.for_api())
+        )
+
+    def patch(self, request, *args, **kwargs):
+        serializer = BankStatementUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        account_id = serializer.validated_data['account_id']
+        with transaction.atomic():
+            lock_user(request.user)
+            statement = get_object_or_404(
+                BankStatement.objects.filter(user=request.user), pk=self.kwargs['pk']
+            )
+            if account_id is not None:
+                get_object_or_404(Account.objects.filter(user=request.user), pk=account_id)
+            BankStatement.objects.filter(pk=statement.pk).update(
+                account_id=account_id, account_edited=True
+            )
+            record_audit_event(
+                'statement.account_changed',
+                request=request,
+                actor=request.user,
+                target_type='statement',
+                target_id=statement.pk,
+            )
+        return Response(self.get_serializer(self.get_queryset().get(pk=statement.pk)).data)
 
     def perform_destroy(self, instance):
         record_audit_event(
@@ -252,7 +284,7 @@ class StatementRetryView(generics.GenericAPIView):
         try:
             with transaction.atomic():
                 lock_user(request.user)
-                statement = generics.get_object_or_404(
+                statement = get_object_or_404(
                     self.get_queryset().select_for_update(), pk=self.kwargs['pk']
                 )
                 if statement.processing_status != 'failed':

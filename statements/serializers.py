@@ -16,8 +16,17 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, Toke
 from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
 from rest_framework_simplejwt.utils import get_md5_hash_password
 
+from .account_numbers import mask_ibans, normalize_iban
 from .audit import record_audit_event
-from .models import BankStatement, CategoryRule, Transaction, UserSecuritySettings, UserSession
+from .models import (
+    Account,
+    BankStatement,
+    CategoryRule,
+    Transaction,
+    UserSecuritySettings,
+    UserSession,
+)
+from .query_params import MAX_ID
 from .services import ALLOWED_CATEGORIES
 from .sessions import (
     DEVICE_NAME_LENGTH,
@@ -320,14 +329,35 @@ class AccountDeleteSerializer(serializers.Serializer):
     code = serializers.CharField(write_only=True, required=False, max_length=32)
 
 
+class AccountSerializer(serializers.ModelSerializer):
+    # Only used to recognize the account. Never stored or returned in full.
+    iban = serializers.CharField(write_only=True, required=False, max_length=64)
+
+    class Meta:
+        model = Account
+        fields = ['id', 'name', 'last4', 'iban', 'created_at']
+        read_only_fields = ['id', 'last4', 'created_at']
+
+    def validate_name(self, value):
+        return mask_ibans(value)
+
+    def validate_iban(self, value):
+        iban = normalize_iban(value)
+        if iban is None:
+            raise serializers.ValidationError('This is not a valid IBAN.')
+        return iban
+
+
 class TransactionSerializer(serializers.ModelSerializer):
     statement_id = serializers.IntegerField(read_only=True)
+    account_id = serializers.IntegerField(source='statement.account_id', read_only=True, allow_null=True)
 
     class Meta:
         model = Transaction
         fields = [
             'id',
             'statement_id',
+            'account_id',
             'date',
             'payee_payer',
             'description',
@@ -364,10 +394,13 @@ class CategoryRuleSerializer(serializers.ModelSerializer):
 
 
 class BankStatementListSerializer(serializers.ModelSerializer):
+    account_id = serializers.IntegerField(read_only=True, allow_null=True)
+
     class Meta:
         model = BankStatement
         fields = [
             'id',
+            'account_id',
             'uploaded_at',
             'updated_at',
             'processing_status',
@@ -384,6 +417,10 @@ class BankStatementListSerializer(serializers.ModelSerializer):
             'bank_name',
         ]
         read_only_fields = fields
+
+
+class BankStatementUpdateSerializer(serializers.Serializer):
+    account_id = serializers.IntegerField(allow_null=True, min_value=1, max_value=MAX_ID)
 
 
 class BankStatementSerializer(BankStatementListSerializer):

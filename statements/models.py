@@ -10,6 +10,22 @@ def statement_upload_path(instance, filename):
     return f'statements/{timezone.now():%Y/%m}/{uuid.uuid4().hex}.pdf'
 
 
+class Account(models.Model):
+    """A bank account of the user. The full number is never stored."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='bank_accounts')
+    name = models.CharField(max_length=100)
+    last4 = models.CharField(max_length=4, blank=True, null=True)
+    # See account_numbers.hash_iban(). Null for accounts added without a number.
+    number_hash = models.CharField(max_length=64, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'number_hash'], name='unique_account_number_per_user'),
+        ]
+
+
 class BankStatementQuerySet(models.QuerySet):
     def update(self, **kwargs):
         """Clients find changed statements by `updated_at`, so every change
@@ -36,6 +52,11 @@ class BankStatement(models.Model):
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='statements')
+    account = models.ForeignKey(
+        Account, on_delete=models.SET_NULL, blank=True, null=True, related_name='statements'
+    )
+    # The user chose the account (or none), so it is not assigned automatically.
+    account_edited = models.BooleanField(default=False)
     file = models.FileField(upload_to=statement_upload_path)
     uploaded_at = models.DateTimeField(auto_now_add=True)
     # Also changes with the transactions of the statement.
@@ -102,6 +123,12 @@ class MonthlyUploadCount(models.Model):
         ]
 
 
+class TransactionQuerySet(models.QuerySet):
+    def for_api(self):
+        """Load what TransactionSerializer needs without a query per row."""
+        return self.select_related('statement')
+
+
 class Transaction(models.Model):
     TYPE_CHOICES = [
         ('INCOME', 'Income'),
@@ -123,6 +150,8 @@ class Transaction(models.Model):
     category = models.CharField(max_length=60, default='Uncategorized')
     # Chosen by the user for this transaction, not by Gemini or a rule.
     category_edited = models.BooleanField(default=False)
+
+    objects = TransactionQuerySet.as_manager()
 
     def __str__(self):
         return f"{self.date} | {self.category} | ${self.amount} ({self.transaction_type})"

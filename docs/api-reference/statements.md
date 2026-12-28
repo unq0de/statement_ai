@@ -140,6 +140,7 @@ Authorization: Bearer <access_token>
 | Query parameter | Values | Default | Description |
 | --- | --- | --- | --- |
 | `processed` | `1`, `true`, `yes`, `on` for true; any other value is false | none | Filters on `is_processed`. |
+| `account_id` | integer | none | Only statements of this [account](accounts.md). |
 | `page`, `page_size` | integers | `1`, `50` | At most 200 entries per page. |
 | `ordering` | `uploaded_at`, `-uploaded_at` | `-uploaded_at` | Other values fall back to the default. |
 
@@ -158,6 +159,7 @@ curl "http://localhost:8001/api/statements/?processed=true" \
   "results": [
     {
       "id": 1,
+      "account_id": 2,
       "uploaded_at": "2026-11-03T14:47:12Z",
       "updated_at": "2026-11-03T14:47:58Z",
       "processing_status": "completed",
@@ -199,6 +201,16 @@ Streams the original file as an attachment named `statement-<id>.pdf`. The origi
 curl -OJ http://localhost:8001/api/statements/1/file/ \
   -H "Authorization: Bearer <access_token>"
 ```
+
+## Assign an account
+
+```http
+PATCH /api/statements/<id>/
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+Body: `{"account_id": 2}`, or `{"account_id": null}` for no [account](accounts.md). Returns the statement. The choice is kept when the statement is processed again. `404` if the statement or the account does not exist or belongs to someone else.
 
 ## Delete one statement
 
@@ -250,6 +262,7 @@ Nothing is aggregated and no ordering is applied. Statements that are pending, f
 | Field | Type | Description |
 | --- | --- | --- |
 | `id` | integer | |
+| `account_id` | integer or null | The [account](accounts.md) it belongs to. |
 | `uploaded_at` | datetime, UTC | Also the basis for the retention cleanup. |
 | `updated_at` | datetime, UTC | Last change of the statement or of one of its transactions. |
 | `processing_status` | string | `pending`, `processing`, `completed` or `failed`. |

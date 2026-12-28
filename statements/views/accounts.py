@@ -3,7 +3,7 @@ import logging
 from django.contrib.auth.models import User
 from django.contrib.auth.tokens import default_token_generator
 from django.db import IntegrityError, transaction
-from django.db.models import F
+from django.db.models import F, Prefetch
 from django.utils import timezone
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import ValidationError
@@ -14,11 +14,13 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from ..audit import record_audit_event
 from ..models import (
+    Account,
     APIUsageRecord,
     AuditEvent,
     BankStatement,
     CategoryRule,
     GeminiUsageRecord,
+    Transaction,
     UserSecuritySettings,
     UserSession,
 )
@@ -423,7 +425,7 @@ class DataExportView(generics.GenericAPIView):
         user = request.user
         statements = (
             BankStatement.objects.filter(user=user)
-            .prefetch_related('transactions')
+            .prefetch_related(Prefetch('transactions', queryset=Transaction.objects.for_api()))
             .order_by('-id')
         )
 
@@ -440,6 +442,9 @@ class DataExportView(generics.GenericAPIView):
                 }
                 for statement in statements
             ],
+            'accounts': Account.objects.filter(user=user).order_by('id').values(
+                'id', 'name', 'last4', 'created_at'
+            ),
             'category_rules': CategoryRule.objects.filter(user=user).order_by('id').values(
                 'id', 'payee', 'category', 'created_at'
             ),

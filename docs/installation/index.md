@@ -68,6 +68,14 @@ The texts are in `templates/emails/`. `EMAIL_USE_HTML_TEMPLATES=1` adds an HTML 
 
 Back up the database, get the new code and run the start command again. Migrations are applied automatically.
 
+### Updating to the version with bank accounts
+
+With `DEBUG=0` the application only starts if `ACCOUNT_NUMBER_KEY` is set. Before updating, add it to `.env` and keep it for good:
+
+```bash
+python3 -c "import secrets; print('ACCOUNT_NUMBER_KEY=' + secrets.token_urlsafe(50))" >> .env
+```
+
 ### Recognizing older files as duplicates
 
 The API refuses a file the user has already uploaded. Statements from before this check existed have no checksum yet. Add them once, after the update:

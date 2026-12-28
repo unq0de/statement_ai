@@ -98,6 +98,16 @@ TWO_FACTOR_ENCRYPTION_KEYS = env_list('TWO_FACTOR_ENCRYPTION_KEY') or [
 ]
 # Changing this key invalidates all existing recovery codes.
 RECOVERY_CODE_KEY = os.environ.get('RECOVERY_CODE_KEY') or SECRET_KEY
+# Recognizes accounts by their number without storing it. Changing this key makes
+# all known accounts unrecognizable, so production needs one of its own that
+# does not change together with SECRET_KEY.
+ACCOUNT_NUMBER_KEY = os.environ.get('ACCOUNT_NUMBER_KEY', '')
+if not DEBUG and (len(ACCOUNT_NUMBER_KEY) < 32 or ACCOUNT_NUMBER_KEY == SECRET_KEY):
+    raise RuntimeError(
+        'ACCOUNT_NUMBER_KEY must be set in production to a random value of its own '
+        'with at least 32 characters. Never change it later.'
+    )
+ACCOUNT_NUMBER_KEY = ACCOUNT_NUMBER_KEY or f'{SECRET_KEY}:statement-ai-account-number'
 TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS = int(
     os.environ.get('TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS', '300')
 )

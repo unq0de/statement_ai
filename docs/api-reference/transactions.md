@@ -18,6 +18,7 @@ Returns transactions across all of the user's statements page by page.
 | Query parameter | Description |
 | --- | --- |
 | `statement_id` | Only transactions of this statement. Must be an integer, otherwise `400`. |
+| `account_id` | Only transactions of this [account](accounts.md). Must be an integer, otherwise `400`. |
 | `page`, `page_size` | Page number and size. 50 entries by default, at most 200. |
 | `category` | Case-insensitive exact match, for example `Groceries & Food` (URL-encode it). |
 | `q` | Case-insensitive substring search over `description`, `payee_payer` and `category`. |
@@ -43,6 +44,7 @@ curl -G http://localhost:8001/api/transactions/ \
     {
       "id": 12,
       "statement_id": 1,
+      "account_id": 2,
       "date": "2026-10-05",
       "payee_payer": "Supermarket",
       "description": "Weekly groceries",
@@ -113,6 +115,7 @@ Authorization: Bearer <access_token>
 | --- | --- | --- |
 | `id` | integer | Primary key. Changes when the statement is processed again. |
 | `statement_id` | integer | The statement it comes from. |
+| `account_id` | integer or null | The account of that statement. |
 | `date` | string | Booking date, `YYYY-MM-DD`. |
 | `payee_payer` | string | Counterparty name. May be empty. |
 | `description` | string | Short English description of the booking. |

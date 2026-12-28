@@ -14,6 +14,7 @@ from .views.accounts import (
     SessionDetailView,
     SessionListView,
 )
+from .views.bank_accounts import AccountDetailView, AccountListView
 from .views.statements import (
     AnalyticsView,
     StatementBulkDeleteView,
@@ -80,6 +81,10 @@ urlpatterns = [
     path('statements/<int:pk>/file/', StatementFileDownloadView.as_view(), name='statement_file_download'),
 
     path('usage/', UsageView.as_view(), name='usage'),
+
+    # Bank accounts
+    path('accounts/', AccountListView.as_view(), name='bank_account_list'),
+    path('accounts/<int:pk>/', AccountDetailView.as_view(), name='bank_account_detail'),
 
     # Transactions
     path('transactions/', TransactionListView.as_view(), name='transaction_list'),
