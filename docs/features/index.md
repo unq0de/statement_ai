@@ -17,9 +17,13 @@ This page describes everything Statement AI does, and what it deliberately leave
 | `pending` | Waiting for a worker |
 | `processing` | A worker is on it, including pauses between retries |
 | `completed` | Transactions and summary are stored |
-| `failed` | Given up; the user can upload the file again |
+| `failed` | Given up; `error_code` says why, and the user can start it again |
 
 **Retries.** Temporary problems such as timeouts or an overloaded Gemini are retried up to three times with growing pauses. Permanent errors fail at once, because repeating them would only cost money. A retry never creates duplicate transactions.
+
+**Another try.** Users can have a failed statement processed again up to three times, without a new upload. Failed statements do not count towards the monthly limit.
+
+**Duplicates.** The same file uploaded twice is recognized by its checksum. It is neither sent to Gemini nor counted again; the API names the statement that already exists.
 
 **Stuck jobs.** If a worker disappears, its job is delivered again. A statement that is still in processing after an hour, or waiting after a day, is marked as `failed` instead of hanging forever.
 
@@ -97,8 +101,7 @@ Transactions are read-only.
 - It does not read PDFs locally. Every file is sent in full to Google Gemini.
 - It does not calculate totals, averages or budgets.
 - It does not let users create, edit or delete single transactions.
-- It does not recognize duplicates. The same PDF uploaded twice becomes two statements.
-- It does not repeat a failed statement on request. The file has to be uploaded again.
+- It recognizes duplicates only if the files are identical. Two different PDFs of the same month become two statements.
 - It has no endpoint to change a username, email address or password while logged in. A password is changed through the reset email.
 - It does not scan files for malware.
 - It has no web interface.

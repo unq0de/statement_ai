@@ -341,7 +341,7 @@ API_RATE_LIMITS = {
     'password_reset': {'limit': 5, 'window_seconds': 60 * 60},
     'password_reset_email': {'limit': 3, 'window_seconds': 60 * 60},
     'password_reset_confirm': {'limit': 10, 'window_seconds': 60 * 60},
-    'upload': {'limit': 5, 'window_seconds': 60 * 60},
+    'upload': {'limit': 20, 'window_seconds': 60 * 60},
 }
 
 CACHES = {

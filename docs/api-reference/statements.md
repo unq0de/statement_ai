@@ -51,13 +51,14 @@ Validation runs in this order, and the first failure wins:
 | `400` | `{"error": "Uploaded file is not a valid PDF."}` | Content check failed. |
 | `400` | `{"error": "File too large (max. 10 MB)."}` | Over the size limit. |
 | `401` | `{"detail": "..."}` | Missing or invalid token. |
+| `409` | `{"error": "This file has already been uploaded.", "code": "duplicate_statement", "statement_id": 1}` | The same file already belongs to a statement of the user. Nothing is processed or counted. If that statement failed, [process it again](#process-a-failed-statement-again). |
 | `413` | `{"error": "Request body too large."}` | The request is larger than 11 MB. |
-| `429` | `{"error": "Rate limit exceeded."}` | More than 5 uploads in an hour. |
+| `429` | `{"error": "Rate limit exceeded."}` | More than 20 uploads in an hour. |
 | `429` | `{"error": "Monthly statement processing limit reached.", "limit": 20, "used": 20}` | `GEMINI_MONTHLY_LIMIT_PER_USER` reached. `Retry-After` counts down to the start of next month. |
 | `503` | `{"error": "The file could not be stored for processing."}` | Storing the file failed. |
 | `503` | `{"error": "Processing could not be queued.", "statement_id": 1, "processing_status": "failed"}` | The file was stored but the job could not be queued, for example because Redis is down. The statement stays as `failed`. |
 
-The monthly limit counts accepted uploads per calendar month (UTC). Deleting a statement does not free up quota; an upload that could not be queued is not counted. The content type is whatever the client declares; the content check in step 3 is what actually guards against non-PDF data.
+The monthly limit counts accepted uploads per calendar month (UTC). Deleting a statement does not free up quota. A statement that finally fails is given back, and `GET /api/usage/` shows the current state. Two files count as the same only if every byte is equal; a statement downloaded twice from the bank can differ. The content type is whatever the client declares; the content check in step 3 is what actually guards against non-PDF data.
 
 ## Check processing status
 
@@ -73,6 +74,7 @@ Authorization: Bearer <access_token>
   "is_processed": true,
   "skipped_transactions": 0,
   "error": null,
+  "error_code": null,
   "ai_evaluation": "You had a stable month..."
 }
 ```
@@ -82,11 +84,51 @@ Authorization: Bearer <access_token>
 | `pending` | Accepted and queued, not picked up yet. |
 | `processing` | A worker is working on it. This also stays set between automatic retries. |
 | `completed` | Transactions and `ai_evaluation` are stored. |
-| `failed` | Gave up. `error` is `"The file could not be processed."` or `"Processing could not be queued."` or `"Processing took too long. Please upload the file again."` |
+| `failed` | Gave up. `error` is a message for people, `error_code` one of the values below. |
+
+| `error_code` | Meaning | Does another try help? |
+| --- | --- | --- |
+| `not_a_statement` | The PDF is not a bank or card statement. | No |
+| `password_protected` | The PDF is encrypted and Gemini could not open it. | No, upload a version without a password |
+| `ai_unavailable` | Gemini refused the request or could not be reached. | Usually, later |
+| `timeout` | Processing took too long. | Usually |
+| `invalid_ai_answer` | The answer from Gemini was unusable. | Sometimes |
+| `internal_error` | A problem on the server, for example with the queue or the storage. | Usually |
+
+`error_code` is `null` unless the status is `failed`. It is also `null` for statements that failed before this field existed.
 
 If `skipped_transactions` is above `0`, Gemini returned that many rows without a usable date, amount or type. They are missing from the result, so tell the user that it is incomplete.
 
 The real exception is only in the worker log and in the Gemini usage record, never in the API response.
+
+## Process a failed statement again
+
+```http
+POST /api/statements/<id>/retry/
+Authorization: Bearer <access_token>
+```
+
+Queues the stored file again. No body. `202 Accepted` with the same fields as an upload. The statement counts towards the monthly limit again, unless it fails again.
+
+| Status | Body | Cause |
+| --- | --- | --- |
+| `409` | `{"error": "...", "code": "statement_not_failed"}` | The statement is not `failed`. |
+| `409` | `{"error": "...", "code": "retry_limit_reached"}` | It has been retried 3 times. Delete it and upload the file again. |
+| `429` | as for an upload | The monthly limit is reached. |
+| `503` | as for an upload | The job could not be queued. This does not use up a retry. |
+
+## Monthly usage
+
+```http
+GET /api/usage/
+Authorization: Bearer <access_token>
+```
+
+```json
+{ "limit": 50, "used": 12, "remaining": 38, "resets_at": "2026-12-01T00:00:00Z" }
+```
+
+`limit` and `remaining` are `null` if the operator has set no limit.
 
 ## List statements
 
@@ -118,6 +160,7 @@ curl "http://localhost:8001/api/statements/?processed=true" \
       "id": 1,
       "uploaded_at": "2026-11-03T14:47:12Z",
       "processing_status": "completed",
+      "error_code": null,
       "is_processed": true,
       "skipped_transactions": 0,
       "ai_evaluation": "You had a stable month..."
@@ -201,6 +244,7 @@ Nothing is aggregated and no ordering is applied. Statements that are pending, f
 | `id` | integer | |
 | `uploaded_at` | datetime, UTC | Also the basis for the retention cleanup. |
 | `processing_status` | string | `pending`, `processing`, `completed` or `failed`. |
+| `error_code` | string or null | Why processing failed. See [the values](#check-processing-status). |
 | `is_processed` | boolean | `true` once processing finished successfully. |
 | `skipped_transactions` | integer | Rows Gemini returned that could not be used. |
 | `ai_evaluation` | string or null | Written by the AI, at most 2000 characters. It is based on the uploaded PDF, so treat it as untrusted text: escape it and do not turn links in it into clickable ones. |

@@ -331,6 +331,7 @@ class BankStatementListSerializer(serializers.ModelSerializer):
             'id',
             'uploaded_at',
             'processing_status',
+            'error_code',
             'is_processed',
             'skipped_transactions',
             'ai_evaluation',

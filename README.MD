@@ -94,7 +94,7 @@ It is a backend for developers who build budgeting apps, finance dashboards or d
 - Included PostgreSQL container or hosted Supabase database
 - Refuses to start in production with missing or unsafe settings
 
-**Not included:** editing single transactions, totals or budgets, detection of duplicates, and reading PDFs without Gemini. The [features page](docs/features/index.md) describes everything in detail.
+**Not included:** editing single transactions, totals or budgets, and reading PDFs without Gemini. The [features page](docs/features/index.md) describes everything in detail.
 
 ## Quick start
 

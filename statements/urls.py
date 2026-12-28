@@ -21,9 +21,11 @@ from .views.statements import (
     StatementFileDownloadView,
     StatementListView,
     StatementProcessingStatusView,
+    StatementRetryView,
     StatementUploadView,
     TransactionDetailView,
     TransactionListView,
+    UsageView,
 )
 from .views.two_factor import (
     TwoFactorDisableView,
@@ -67,10 +69,13 @@ urlpatterns = [
         StatementProcessingStatusView.as_view(),
         name='statement_processing_status',
     ),
+    path('statements/<int:pk>/retry/', StatementRetryView.as_view(), name='statement_retry'),
     path('statements/analytics/', AnalyticsView.as_view(), name='statement_analytics'),
     path('statements/delete-all/', StatementBulkDeleteView.as_view(), name='statement_bulk_delete'),
     path('statements/<int:pk>/', StatementDetailView.as_view(), name='statement_detail'),
     path('statements/<int:pk>/file/', StatementFileDownloadView.as_view(), name='statement_file_download'),
+
+    path('usage/', UsageView.as_view(), name='usage'),
 
     # Transactions
     path('transactions/', TransactionListView.as_view(), name='transaction_list'),

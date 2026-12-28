@@ -30,7 +30,7 @@ For switches, `1`, `true`, `yes` and `on` mean on. Any other value means off.
 | `GEMINI_API_KEY` | none | Key from [Google AI Studio](https://aistudio.google.com/apikey). Required when `DEBUG=0`; without it, processing fails. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model that reads the statements. |
 | `GEMINI_TIMEOUT_SECONDS` | `180` | Gives up on a Gemini request after this time. |
-| `GEMINI_MONTHLY_LIMIT_PER_USER` | `0` | Uploads per user and calendar month (UTC). `0` means no limit. Deleting statements does not reset the count. |
+| `GEMINI_MONTHLY_LIMIT_PER_USER` | `0` | Statements per user and calendar month (UTC). `0` means no limit. Deleting statements does not reset the count; statements that fail are not counted. |
 
 ## Redis and Celery
 
@@ -159,7 +159,7 @@ The limits are constants in the code, not environment variables: request limits 
 | 2FA setup, enable, disable, recovery codes | 10 per hour | User |
 | `DELETE /api/auth/account/` | 5 per hour | User |
 | `GET /api/auth/export/` | 5 per hour | User |
-| `POST /api/statements/upload/` | 5 per hour | User |
+| `POST /api/statements/upload/` | 20 per hour | User |
 
 A request counts for a user only if it carries a valid access token; otherwise it counts for the IP address. The counters live in Redis, or in each process separately if `REDIS_URL` is not set. Behind a reverse proxy, set `NUM_PROXIES` correctly, or all clients share the proxy's address.
 
@@ -171,6 +171,7 @@ These can only be changed in the code:
 | --- | --- |
 | Maximum upload size of 10 MB | `statements/views/statements.py` |
 | Maximum request size of 1 MB, 11 MB for uploads | `settings.py` |
+| Retries of a failed statement requested by the user: 3 | `statements/views/statements.py` |
 | Page size of 50, at most 200 | `statements/pagination.py` |
 | Access token lifetime of 15 minutes | `SIMPLE_JWT` in `settings.py` |
 | A token refresh can be repeated for 60 seconds | `REFRESH_TOKEN_GRACE_SECONDS` in `settings.py` |

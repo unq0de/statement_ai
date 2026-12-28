@@ -24,7 +24,7 @@ class StatementApiTests(ApiTestCase):
     def test_uploads_are_rate_limited_per_user(self):
         self.authenticate()
 
-        for _ in range(5):
+        for _ in range(20):
             response = self.client.post(
                 '/api/statements/upload/', {}, format='multipart'
             )
@@ -153,7 +153,7 @@ class StatementApiTests(ApiTestCase):
                     {
                         'file': SimpleUploadedFile(
                             'second.pdf',
-                            b'%PDF-1.4\n',
+                            b'%PDF-1.4\nsecond',
                             content_type='application/pdf',
                         )
                     },

@@ -68,6 +68,16 @@ The texts are in `templates/emails/`. `EMAIL_USE_HTML_TEMPLATES=1` adds an HTML 
 
 Back up the database, get the new code and run the start command again. Migrations are applied automatically.
 
+### Recognizing older files as duplicates
+
+The API refuses a file the user has already uploaded. Statements from before this check existed have no checksum yet. Add them once, after the update:
+
+```bash
+docker compose exec worker python manage.py hash_statement_files
+```
+
+Duplicates that already exist are left as they are. The command can be repeated.
+
 ### Updating from a version with a cron container
 
 Older versions used a `cron` container and ran as root. Do this once:

@@ -65,13 +65,17 @@ In production, check the SMTP settings and that the worker is running. No email 
 
 The part must be called `file` or `document`, contain a real PDF, and be at most 10 MB. The exact messages and the order of the checks are on the [Statement endpoints](../api-reference/statements.md) page. Common causes are a file that is not a PDF, a corrupted or empty file, or an unsupported declared content type.
 
+## Upload returns 409
+
+The user already has this file. `statement_id` in the answer names the statement. Statements from before this check existed are only recognized after the [one-time update step](../installation/index.md#recognizing-older-files-as-duplicates).
+
 ## Upload returns 429
 
-Either more than five uploads in an hour, or `GEMINI_MONTHLY_LIMIT_PER_USER` has been reached. The body tells them apart: the monthly limit includes `limit` and `used`. Both responses have a `Retry-After` header.
+Either more than 20 uploads in an hour, or `GEMINI_MONTHLY_LIMIT_PER_USER` has been reached. The body tells them apart: the monthly limit includes `limit` and `used`. Both responses have a `Retry-After` header.
 
 ## Upload returns 503
 
-The file could not be stored or the job could not be queued. The second case usually means Redis is down or `CELERY_BROKER_URL` is wrong. The statement is kept with status `failed`. Fix the cause and upload the file again.
+The file could not be stored or the job could not be queued. The second case usually means Redis is down or `CELERY_BROKER_URL` is wrong. The statement is kept with status `failed`. Fix the cause and use `POST /api/statements/<id>/retry/`.
 
 ## A statement stays `pending`
 
@@ -86,13 +90,13 @@ Also check that `CELERY_BROKER_URL` points to the Redis service.
 
 ## A statement ends up `failed`
 
-Processing is asynchronous, so failures show up as a `failed` status, not as an error on the upload request. The API only shows a generic message. The real reason is in the worker log:
+Processing is asynchronous, so failures show up as a `failed` status, not as an error on the upload request. The API shows an [`error_code`](../api-reference/statements.md#check-processing-status). The details are in the worker log:
 
 ```bash
 docker compose logs worker
 ```
 
-Typical causes are a missing or invalid `GEMINI_API_KEY`, a PDF that Gemini cannot read, or a reply that is not valid JSON. The Gemini usage record in Django admin shows the exception class in `error_type`. There is no retry endpoint; upload the file again.
+Typical causes are a missing or invalid `GEMINI_API_KEY`, a PDF that Gemini cannot read, or a reply that is not valid JSON. The Gemini usage record in Django admin shows the exception class in `error_type`. After fixing the cause, use the [retry endpoint](../api-reference/statements.md#process-a-failed-statement-again).
 
 ## Statements disappear
 

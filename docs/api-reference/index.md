@@ -7,7 +7,7 @@ permalink: /api-reference/
 This page covers what applies to every request. The endpoints themselves are described on four pages:
 
 - [Authentication](authentication.md): registration, login, 2FA, logout, sessions, password reset
-- [Statements](statements.md): upload, status, list, download, delete, AI evaluations
+- [Statements](statements.md): upload, status, retry, monthly usage, list, download, delete, AI evaluations
 - [Transactions](transactions.md): list, search and read
 - [Account and privacy](account.md): data export and account deletion
 
@@ -74,7 +74,7 @@ Server errors never contain internal details; those are only in the log.
 | `401` | Missing, invalid, expired or revoked token; wrong credentials |
 | `404` | Not found, not yours, or the feature is unavailable (2FA turned off) |
 | `405` | Method not allowed on this route |
-| `409` | Conflict: 2FA is already enabled |
+| `409` | Conflict: 2FA is already enabled, the file was already uploaded, or the statement cannot be processed again |
 | `413` | The request body is too large (11 MB for uploads, 1 MB for everything else) |
 | `429` | A rate limit or the monthly processing limit was reached. The response has a `Retry-After` header. |
 | `500` | Unexpected server error |
@@ -110,6 +110,8 @@ Requests over a limit receive `429 Too Many Requests`, an `error` field and a `R
 | `GET` | `/api/statements/` | Yes | List statements |
 | `GET` | `/api/statements/<id>/` | Yes | Retrieve one statement with its transactions |
 | `GET` | `/api/statements/<id>/status/` | Yes | Check processing status |
+| `POST` | `/api/statements/<id>/retry/` | Yes | Process a failed statement again |
+| `GET` | `/api/usage/` | Yes | Monthly limit and current usage |
 | `GET` | `/api/statements/<id>/file/` | Yes | Download the original PDF |
 | `DELETE` | `/api/statements/<id>/` | Yes | Delete one statement |
 | `DELETE` | `/api/statements/delete-all/` | Yes | Delete all of the user's statements |

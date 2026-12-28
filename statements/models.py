@@ -18,6 +18,15 @@ class BankStatement(models.Model):
         ('failed', 'Failed'),
     ]
 
+    ERROR_CODE_CHOICES = [
+        ('not_a_statement', 'Not a bank statement'),
+        ('password_protected', 'Password protected'),
+        ('ai_unavailable', 'AI unavailable'),
+        ('timeout', 'Timeout'),
+        ('invalid_ai_answer', 'Invalid AI answer'),
+        ('internal_error', 'Internal error'),
+    ]
+
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='statements')
     file = models.FileField(upload_to=statement_upload_path)
     uploaded_at = models.DateTimeField(auto_now_add=True)
@@ -27,18 +36,31 @@ class BankStatement(models.Model):
         default='pending',
     )
     processing_error = models.TextField(blank=True, default='')
+    error_code = models.CharField(max_length=32, choices=ERROR_CODE_CHOICES, blank=True, null=True)
+    queued_at = models.DateTimeField(blank=True, null=True)
     processing_started_at = models.DateTimeField(blank=True, null=True)
+    # Retries requested by the user, not the automatic ones of the worker.
+    retry_count = models.PositiveSmallIntegerField(default=0)
+    # Null for files from before duplicates were recognized.
+    file_sha256 = models.CharField(max_length=64, blank=True, null=True)
+    # The month whose limit this statement uses. Null once it was given back.
+    counted_month = models.DateField(blank=True, null=True)
     is_processed = models.BooleanField(default=False)
     # Rows in the AI answer that were unusable and therefore left out.
     skipped_transactions = models.PositiveIntegerField(default=0)
     ai_evaluation = models.TextField(blank=True, null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'file_sha256'], name='unique_file_per_user'),
+        ]
 
     def __str__(self):
         return f"Statement ({self.user.username}) - {self.uploaded_at.strftime('%Y-%m-%d %H:%M')}"
 
 
 class MonthlyUploadCount(models.Model):
-    """Uploads per calendar month. Survives the deletion of statements, so
+    """Statements per calendar month, without failed ones. Survives the deletion of statements, so
     deleting them does not reset the monthly processing limit."""
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='monthly_upload_counts')
