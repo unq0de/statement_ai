@@ -88,11 +88,13 @@ Whenever a statement is deleted, by the user, with the account, in the admin or 
 
 Request bodies are validated by DRF serializers. Every row of the reply is validated before it is stored: date, amount, type and category must be valid, and texts are cut to a maximum length. Unusable rows are counted in `skipped_transactions`.
 
-A PDF can contain hidden text that tries to give the AI instructions. The request tells the AI to treat the document as data only, but no prompt can guarantee that. Clients must treat `ai_evaluation`, `payee_payer` and `description` as untrusted text.
+A PDF can contain hidden text that tries to give the AI instructions. The request tells the AI to treat the document and the examples of earlier categories as data only, but no prompt can guarantee that. Clients must treat `ai_evaluation`, `payee_payer` and `description` as untrusted text.
 
 ## Third-party data transfer
 
 Every uploaded PDF is sent in full to the provider in `AI_PROVIDER`, and never to the other one, not even when a request fails. Whoever operates the service for real users is responsible for a legal basis, a data processing agreement with the provider, and a plan whose data-use terms fit the data. Choosing a European provider helps with this but does not replace it.
+
+Along with the PDF, the provider receives up to 100 payees with the category the user chose for them, from category rules and corrected transactions. They come only from the owner of the statement and may stem from other statements. Payees in `Transfers & P2P` are left out, so that names of private persons are not sent needlessly. A private person whom the user put in another category, such as a landlord, is included. IBANs are shortened, and amounts, dates and descriptions are not part of the examples.
 
 **Google Gemini.** Google's terms differ between paid and free usage; read the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms) instead of relying on a summary here. As a rule, do not use a free-tier key with real financial data.
 

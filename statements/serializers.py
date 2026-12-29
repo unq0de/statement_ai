@@ -370,6 +370,7 @@ class TransactionSerializer(serializers.ModelSerializer):
             'transaction_type',
             'category',
             'category_edited',
+            'category_unsure',
             'own_transfer',
             'own_transfer_source',
             'matched_transaction_id',

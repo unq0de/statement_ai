@@ -55,6 +55,7 @@ curl -G http://localhost:8001/api/transactions/ \
       "transaction_type": "CARD_PAYMENT",
       "category": "Groceries & Food",
       "category_edited": false,
+      "category_unsure": false,
       "own_transfer": false,
       "own_transfer_source": null,
       "matched_transaction_id": null,
@@ -95,6 +96,10 @@ Content-Type: application/json
 `200 OK` with the changed transaction. `400` for an unknown category or when nothing is changed.
 
 With `apply_to_payee`, all of the user's transactions with the same `payee_payer` get the category, and a rule is saved for statements processed later. Upper and lower case and extra spaces make no difference; otherwise the name must be the same. Transactions for which the user chose a different category one by one keep it. Using it again for the same payee replaces the rule. `400` if the transaction has no payee.
+
+Sending a `category` also sets `category_unsure` to `false`, even if it is the category the transaction already has. That is how a user confirms it. With `apply_to_payee`, this includes every transaction the rule covers.
+
+Rules and corrected or confirmed categories also serve as [examples for the AI](../features/index.md#transactions) when the next statement is read.
 
 Corrections are kept when a statement is processed again.
 
@@ -180,6 +185,7 @@ Authorization: Bearer <access_token>
 | `transaction_type` | string | One of the values below. |
 | `category` | string | One of the categories below. |
 | `category_edited` | boolean | `true` if the user chose the category for this transaction. |
+| `category_unsure` | boolean | `true` if the AI does not know the merchant or two categories fit about equally well. `false` once a rule applies or the user chooses or confirms the category. Always `false` for transactions stored before this field existed. |
 | `own_transfer` | boolean | A transfer between the user's own accounts. |
 | `own_transfer_source` | string or null | `user`, `account_number` or `confirmed_name`. |
 | `matched_transaction_id` | integer or null | The other side of the transfer. |

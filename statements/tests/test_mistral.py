@@ -2,6 +2,7 @@
 
 import base64
 import json
+import re
 from functools import partial
 from unittest.mock import patch
 
@@ -9,9 +10,9 @@ import httpx2
 from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
 
-from ..extraction import RESPONSE_SCHEMA, SYSTEM_INSTRUCTION
+from ..extraction import ALLOWED_CATEGORIES, RESPONSE_SCHEMA, SYSTEM_INSTRUCTION
 from ..mistral import _strict_schema
-from ..models import BankStatement, GeminiUsageRecord
+from ..models import BankStatement, CategoryRule, GeminiUsageRecord
 from ..tasks import process_statement_task
 from .test_bank_accounts import IBAN_A, IBAN_B
 from .test_processing import PDF, ROW, StatementTestCase
@@ -92,6 +93,20 @@ class MistralTests(MistralTestCase):
         self.assertEqual(user['role'], 'user')
         self.assertIn(IBAN_A, user['content'])
         self.assertNotIn('img-0', user['content'])
+
+    def test_category_examples_are_a_separate_part(self):
+        CategoryRule.objects.create(user=self.user, payee='Café', payee_key='café', category='Travel & Vacations')
+        self.run_task(OCR, chat())
+        ocr, extraction = self.bodies()
+        system, user = extraction['messages']
+        examples, document = user['content']
+        self.assertEqual((examples['type'], document['type']), ('text', 'text'))
+        self.assertEqual(
+            json.loads(examples['text']),
+            {'category_examples': [{'payee': 'Café', 'category': 'Travel & Vacations'}]},
+        )
+        self.assertIn(IBAN_A, document['text'])
+        self.assertNotIn('Café', document['text'] + system['content'] + json.dumps(ocr, ensure_ascii=False))
 
     def test_blank_pages_are_left_out(self):
         blank = {'index': 1, 'markdown': 'Invented 999.00', 'blocks': []}
@@ -215,6 +230,14 @@ class MistralFailureTests(MistralTestCase):
 
 
 class SchemaTests(SimpleTestCase):
+    def test_instructions_explain_every_category_and_field(self):
+        for name in ALLOWED_CATEGORIES:
+            self.assertIn(f'- {name}: ', SYSTEM_INSTRUCTION)
+        for name in ('category_unsure', 'category_examples'):
+            self.assertIn(f'"{name}"', SYSTEM_INSTRUCTION)
+        numbers = re.findall(r'^(\d+)\. ', SYSTEM_INSTRUCTION, re.MULTILINE)
+        self.assertEqual(numbers, [str(number) for number in range(1, len(numbers) + 1)])
+
     def test_strict_schema(self):
         schema = _strict_schema(RESPONSE_SCHEMA)
         row = schema['properties']['transactions']['items']
@@ -225,5 +248,6 @@ class SchemaTests(SimpleTestCase):
             schema['properties']['period_start'], {'anyOf': [{'type': 'string'}, {'type': 'null'}]}
         )
         self.assertEqual(row['properties']['date'], {'type': 'string'})
+        self.assertEqual(row['properties']['category_unsure'], {'type': 'boolean'})
         self.assertIn('Groceries & Food', row['properties']['category']['enum'])
         self.assertIn('format', RESPONSE_SCHEMA['properties']['period_start'])

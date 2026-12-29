@@ -168,6 +168,8 @@ class Transaction(models.Model):
     category = models.CharField(max_length=60, default='Uncategorized')
     # Chosen by the user for this transaction, not by the AI or a rule.
     category_edited = models.BooleanField(default=False)
+    # The AI had doubts, and neither a rule nor the user has decided since.
+    category_unsure = models.BooleanField(default=False)
     # See account_numbers.hash_iban(). Null if no number is printed.
     counterparty_hash = models.CharField(max_length=64, blank=True, null=True)
     # The next five are set by transfers.py. The source 'user' marks a decision
@@ -197,6 +199,7 @@ class Transaction(models.Model):
         if self.category_edited:
             other.category = self.category
             other.category_edited = True
+            other.category_unsure = False
         if self.own_transfer_source == 'user':
             other.own_transfer = self.own_transfer
             other.own_transfer_source = 'user'

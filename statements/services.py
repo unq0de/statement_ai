@@ -16,7 +16,7 @@ from google.genai import types
 from . import mistral
 from .account_numbers import hash_iban, mask_ibans, normalize_iban
 from .accounts import account_for_iban
-from .categories import carry_over_decisions, load_rules, normalize_name
+from .categories import carry_over_decisions, load_examples, load_rules, normalize_name
 from .extraction import (
     ALLOWED_CATEGORIES,
     ALLOWED_TYPES,
@@ -74,12 +74,19 @@ def _request_extraction(statement):
     """
     with statement.file.open('rb') as pdf:
         pdf_bytes = pdf.read()
+    examples = _examples_as_json(statement.user_id)
     if settings.AI_PROVIDER == 'mistral':
-        return mistral.request_extraction(statement, pdf_bytes)
-    return _request_gemini(statement, pdf_bytes)
+        return mistral.request_extraction(statement, pdf_bytes, examples)
+    return _request_gemini(statement, pdf_bytes, examples)
 
 
-def _request_gemini(statement, pdf_bytes):
+def _examples_as_json(user_id):
+    """The part of the request described in SYSTEM_INSTRUCTION, or None."""
+    examples = load_examples(user_id)
+    return json.dumps({'category_examples': examples}, ensure_ascii=False) if examples else None
+
+
+def _request_gemini(statement, pdf_bytes, examples):
     client = _get_gemini_client()
     model_name = settings.GEMINI_MODEL
     started_at = time.monotonic()
@@ -88,6 +95,7 @@ def _request_gemini(statement, pdf_bytes):
             model=model_name,
             contents=[
                 types.Part.from_bytes(data=pdf_bytes, mime_type='application/pdf'),
+                *([examples] if examples else []),
                 USER_INSTRUCTION,
             ],
             config=types.GenerateContentConfig(
@@ -207,6 +215,7 @@ def _build_transaction(statement, row, rules):
     category = row.get('category')
     if category not in ALLOWED_CATEGORIES:
         category = DEFAULT_CATEGORY
+    rule = rules.get(normalize_name(payee)) if payee else None
     return Transaction(
         statement=statement,
         date=booked_on,
@@ -215,7 +224,8 @@ def _build_transaction(statement, row, rules):
         counterparty_hash=hash_iban(statement.user_id, counterparty) if counterparty else None,
         description=_clean_text(row.get('description'), MAX_DESCRIPTION_LENGTH),
         transaction_type=transaction_type,
-        category=rules.get(normalize_name(payee), category) if payee else category,
+        category=rule or category,
+        category_unsure=rule is None and row.get('category_unsure') is True,
     )
 
 

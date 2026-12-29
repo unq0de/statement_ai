@@ -68,6 +68,7 @@ The tests cover:
 - malformed AI output, timeouts and stuck jobs
 - duplicates, retries and the monthly usage
 - corrected categories and what survives processing again
+- the category examples sent to the AI, and doubtful categories
 - finding changes, error codes, completeness of export and account deletion
 - account numbers, own accounts and transfers between them
 - production settings that must stop the start

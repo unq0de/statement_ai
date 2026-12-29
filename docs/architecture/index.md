@@ -16,7 +16,7 @@ Statement AI is one Django application with a Celery worker beside it. This page
 | `db` or Supabase | PostgreSQL. Stores users, statements, transactions, usage records, audit events and 2FA data. |
 | `beat` | The same image as `web`. Celery beat starts the scheduled jobs: the cleanup every day at 03:00 UTC and the search for stuck statements every ten minutes. The worker runs them. |
 | `media_data` volume | Uploaded PDFs under `statements/YYYY/MM/`. Shared by `web` and `worker`. |
-| Google Gemini or Mistral | Receives the PDF and returns structured JSON. `AI_PROVIDER` decides which one; the other never receives anything. |
+| Google Gemini or Mistral | Receives the PDF and examples of the user's categories, and returns structured JSON. `AI_PROVIDER` decides which one; the other never receives anything. |
 
 ```text
  API client
@@ -60,7 +60,7 @@ Authentication is `SecurityVersionJWTAuthentication`, an extension of SimpleJWT 
 | `MonthlyUploadCount` | Statements per user and month, without failed ones. Independent of whether the statements still exist. |
 | `Transaction` | One extracted transaction, belonging to a statement and deleted with it. |
 | `OwnName` | A name the user confirmed as their own. |
-| `CategoryRule` | The category a user wants for every transaction with a certain payee. Applied when a statement is stored. |
+| `CategoryRule` | The category a user wants for every transaction with a certain payee. Applied when a statement is stored, and sent to the AI as an example. |
 | `APIUsageRecord` | One row per API request: route, method, status code, duration, request size. |
 | `GeminiUsageRecord` | One row per call to the AI provider: provider, model, success or failure, tokens or pages, duration, error class. |
 | `AuditEvent` | Security and data-change events with actor, target, outcome and details. |
@@ -131,7 +131,7 @@ Step by step:
 
 1. **Validation.** The API checks content type, file signature and size, and refuses a file whose SHA-256 the user already has. If `AI_MONTHLY_LIMIT_PER_USER` is set, it checks the monthly counter while holding a row lock on the user, so concurrent uploads cannot slip past the cap.
 2. **Storage and queueing.** The file is saved, a `BankStatement` row is created as `pending`, and the Celery task is queued only after the database transaction commits. If queueing fails, the statement is marked `failed` and the client gets a `503`.
-3. **Extraction.** The worker sets the status to `processing`, reads the PDF and sends the raw bytes to the AI with a fixed instruction and a JSON schema. There is no local PDF parsing or OCR. Gemini needs one request. Mistral needs two: text recognition turns the PDF into text, and a chat model turns the text into data. If no text is found, the second request is not sent, so the model cannot invent a statement. Each statement has a timeout, and the task has a hard time limit.
+3. **Extraction.** The worker sets the status to `processing`, reads the PDF and sends the raw bytes to the AI with a fixed instruction, a JSON schema and, in a separate part, the user's earlier category decisions as examples. There is no local PDF parsing or OCR. Gemini needs one request. Mistral needs two: text recognition turns the PDF into text, and a chat model turns the text into data. If no text is found, the second request is not sent, so the model cannot invent a statement. Each statement has a timeout, and the task has a hard time limit.
 4. **Parsing and storage.** The reply is parsed as JSON and each row is validated on its own; unusable rows are skipped and counted. In one database transaction, the statement's existing transactions are replaced and the evaluation is saved. The user's category rules are applied, and corrections of replaced transactions are carried over to the new ones with the same date and amount. The user row is locked meanwhile, so a rule saved at the same moment is not missed.
 5. **Completion.** The status becomes `completed`.
 6. **Failure.** Temporary errors (timeouts, an overloaded AI, lost connections) trigger up to three retries with exponential backoff and jitter. Any other error, or the last failed retry, sets the status to `failed` with an `error_code` and gives the statement back to the monthly limit. A job for a statement that is already `completed` exits immediately. Every call to the AI, successful or not, is recorded in `GeminiUsageRecord` when tracking is on, so a statement that needed retries has several records.

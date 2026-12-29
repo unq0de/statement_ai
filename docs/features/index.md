@@ -37,6 +37,8 @@ This page describes everything Statement AI does, and what it deliberately leave
 
 **Fixed lists.** There are 15 categories and 8 transaction types, so results can be compared and grouped. Both lists are in the [transaction reference](../api-reference/transactions.md#transaction-fields).
 
+**Doubtful categories.** The AI marks a transaction with `category_unsure` if it does not know the merchant or if two categories fit about equally well. Apps can then ask the user to choose or confirm the category.
+
 **Checked answers.** Every row is checked before it is stored. A row without a valid date, amount or type is skipped, and the statement reports how many were skipped in `skipped_transactions`. An unknown category becomes `Miscellaneous & Other`. Amounts are stored as exact decimals.
 
 **Check of the balances.** If the statement shows an opening and a closing balance, the API checks whether the transactions add up to the difference. `balance_matches` tells the user whether anything is missing.
@@ -57,6 +59,8 @@ Transactions from all statements are available in one list. It can be:
 - read page by page, with up to 200 entries per page
 
 Users can correct the category of a transaction, for this one or for every transaction of the same payee. In the second case the API remembers the choice for future statements. The AI never overwrites a category the user has chosen.
+
+**Learning from corrections.** With each new statement, the AI receives up to 100 of the user's own decisions as examples: first the saved rules, then single corrections, the newest first. This helps it with other spellings of the same merchant. Payees in `Transfers & P2P` are left out, because they are mostly private persons. Saved rules are still applied afterwards and always win over the AI. See [what is sent](../security/index.md#third-party-data-transfer).
 
 ## Bank accounts
 

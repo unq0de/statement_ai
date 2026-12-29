@@ -31,7 +31,7 @@ class RequestRefused(StatementProcessingError):
     """Mistral considers the request itself invalid (HTTP 400)."""
 
 
-def request_extraction(statement, pdf_bytes):
+def request_extraction(statement, pdf_bytes, examples=None):
     """Return the raw answer, like the Gemini request does."""
     if not settings.MISTRAL_API_KEY:
         raise StatementProcessingError('MISTRAL_API_KEY is not configured.', 'ai_unavailable')
@@ -39,7 +39,7 @@ def request_extraction(statement, pdf_bytes):
     deadline = time.monotonic() + settings.AI_TIMEOUT_SECONDS
     with _get_client() as client:
         text = _recognize_text(client, statement, pdf_bytes, deadline)
-        return _extract_data(client, statement, text, deadline)
+        return _extract_data(client, statement, text, examples, deadline)
 
 
 def _get_client():
@@ -84,14 +84,17 @@ def _page_text(page):
     return IMAGE_PLACEHOLDER.sub('', markdown).strip() if isinstance(markdown, str) else ''
 
 
-def _extract_data(client, statement, text, deadline):
+def _extract_data(client, statement, text, examples, deadline):
+    content = f'{USER_INSTRUCTION}\n\n{text}'
+    if examples:
+        content = [{'type': 'text', 'text': part} for part in (examples, content)]
     answer = _post(client, statement, '/v1/chat/completions', deadline, {
         'model': settings.MISTRAL_MODEL,
         'temperature': 0,
         'top_p': 1,  # Some models refuse a temperature of 0 without it.
         'messages': [
             {'role': 'system', 'content': SYSTEM_INSTRUCTION},
-            {'role': 'user', 'content': f'{USER_INSTRUCTION}\n\n{text}'},
+            {'role': 'user', 'content': content},
         ],
         'response_format': {
             'type': 'json_schema',
