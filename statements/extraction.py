@@ -5,8 +5,10 @@ import logging
 import time
 
 from django.conf import settings
+from django.contrib.auth.models import User
+from django.db import transaction
 
-from .models import GeminiUsageRecord, Transaction
+from .models import BankStatement, GeminiUsageRecord, Transaction
 
 logger = logging.getLogger(__name__)
 
@@ -175,18 +177,23 @@ def record_ai_usage(
     if not settings.API_USAGE_TRACKING_ENABLED:
         return
     try:
-        GeminiUsageRecord.objects.create(
-            user_id=statement.user_id,
-            statement=statement,
-            provider=provider,
-            model_name=model_name,
-            status='failed' if error_type else 'succeeded',
-            prompt_tokens=_count(prompt_tokens),
-            completion_tokens=_count(completion_tokens),
-            total_tokens=_count(total_tokens),
-            pages=_count(pages),
-            duration_ms=max(0, int((time.monotonic() - started_at) * 1000)),
-            error_type=error_type,
-        )
+        duration_ms = max(0, int((time.monotonic() - started_at) * 1000))
+        with transaction.atomic():
+            # Either can have been deleted while the AI was working. The lock
+            # waits for a deletion that is still going on.
+            stored = BankStatement.objects.select_for_update(no_key=True).filter(pk=statement.pk).first()
+            GeminiUsageRecord.objects.create(
+                user=User.objects.filter(pk=statement.user_id).first(),
+                statement=stored,
+                provider=provider,
+                model_name=model_name,
+                status='failed' if error_type else 'succeeded',
+                prompt_tokens=_count(prompt_tokens),
+                completion_tokens=_count(completion_tokens),
+                total_tokens=_count(total_tokens),
+                pages=_count(pages),
+                duration_ms=duration_ms,
+                error_type=error_type,
+            )
     except Exception:
         logger.exception('Could not save AI usage for statement %s.', statement.pk)

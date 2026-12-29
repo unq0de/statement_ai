@@ -23,10 +23,11 @@ It is made for developers who want to build a budgeting app, a finance dashboard
 | --- | --- |
 | try it on my computer | [Getting started](getting-started/index.md) |
 | know what it can do | [Features](features/index.md) |
+| connect my own app or website | [Building a client](client-guide/index.md) |
 | look up an endpoint | [API reference](api-reference/index.md) |
 | look up a setting or a limit | [Configuration](configuration/index.md) |
 | choose a database, update, or run it without Docker | [Installation](installation/index.md) |
-| run it for real users | [Deployment](deployment/index.md) |
+| run it for real users, back it up or monitor it | [Deployment](deployment/index.md) |
 | know how data is protected | [Security and privacy](security/index.md) |
 | understand how it is built | [Architecture](architecture/index.md) |
 | change the code | [Development](development/index.md) |

@@ -73,6 +73,8 @@ Migrations are in `statements/migrations/`. Refresh-token revocation uses the ta
 
 Transfers between own accounts are calculated in `transfers.py`. It always looks at all transactions of the user and starts from scratch, keeping only decisions of the user, so the result does not depend on the order of uploads. It runs in the same database transaction as the change that triggers it, while the user row is locked.
 
+All changes to the data of one user lock that user row first, so they run one after the other. Changes of different users do not wait for each other.
+
 Two details about `Transaction`: `transaction_type` has Django `choices`, but those are not enforced by the database, and `category` is a plain text field (maximum 60 characters, default `Uncategorized`). `services.py` enforces both lists before anything is stored.
 
 ## Technology

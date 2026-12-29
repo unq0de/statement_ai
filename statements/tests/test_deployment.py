@@ -61,6 +61,9 @@ class ProductionSettingsTests(SimpleTestCase):
             {'AI_PROVIDER': 'mistral'},  # Its own key is missing.
             {'MISTRAL_BASE_URL': 'http://api.eu.mistral.ai'},
             {'AI_MONTHLY_LIMIT_PER_USER': '-1'},
+            {'DATA_RETENTION_DAYS': '0'},  # Would delete every statement.
+            {'DATA_RETENTION_DAYS': '-1'},
+            {'UNCONFIRMED_ACCOUNT_RETENTION_DAYS': '0'},
             {'ACCOUNT_NUMBER_KEY': None},
             {'ACCOUNT_NUMBER_KEY': 'too-short'},
             {'ACCOUNT_NUMBER_KEY': PRODUCTION['SECRET_KEY']},

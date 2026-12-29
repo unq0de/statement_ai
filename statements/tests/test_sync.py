@@ -109,6 +109,13 @@ class ErrorCodeTests(TransferTestCase):
         self.client.credentials(HTTP_AUTHORIZATION='Bearer x')
         self.assertEqual(code(self.client.get('/api/statements/')), (401, 'token_not_valid'))
 
+    def test_errors_never_repeat_characters_that_cannot_be_sent(self):
+        transaction = self.read(IBAN_A, [OUT]).transactions.get()
+        response = self.client.patch(
+            f'/api/transactions/{transaction.pk}/', '{"category": "\\ud800"}', content_type='application/json'
+        )
+        self.assertEqual((response.status_code, response.json()['code']), (400, 'invalid_input'))
+
     def test_a_field_called_code_keeps_its_messages(self):
         response = self.client.post('/api/auth/2fa/enable/', {}, format='json')
         self.assertEqual(response.status_code, 400)

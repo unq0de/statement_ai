@@ -12,6 +12,7 @@ plugins:
 header_pages:
   - index.md
   - getting-started/index.md
+  - client-guide/index.md
   - installation/index.md
   - configuration/index.md
   - features/index.md

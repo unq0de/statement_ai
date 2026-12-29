@@ -60,13 +60,28 @@ Then protect the data:
 
 Registration and password reset send email through the `worker`. With `DEBUG=1`, messages are written to its log. With `DEBUG=0`, you need the SMTP settings from [Configuration](../configuration/index.md#email).
 
-The links in the emails lead to two pages of **your own** application, `REGISTRATION_CONFIRMATION_URL` and `PASSWORD_RESET_URL`. Those pages read `uid` and `token` from the URL fragment and send them to the API.
+The links in the emails lead to two pages of **your own** application, `REGISTRATION_CONFIRMATION_URL` and `PASSWORD_RESET_URL`. Those pages read `uid` and `token` from the URL fragment and send them to the API; [Building a client](../client-guide/index.md#step-2-register-and-confirm-the-email-address) has an example.
 
 The texts are in `templates/emails/`. `EMAIL_USE_HTML_TEMPLATES=1` adds an HTML version.
 
 ## Updating
 
-Back up the database, get the new code and run the start command again. Migrations are applied automatically.
+1. Read the notes below that are newer than your version.
+2. Make a [backup](../deployment/index.md#backup-and-restore). You need it if you want to go back, because an older version may not work with the updated database.
+3. Get the new code and start it. For local development, add the two `-f` options as usual.
+
+   ```bash
+   git pull
+   docker compose up -d --build
+   ```
+
+4. Check that all services are running with `docker compose ps`. The new database tables are created by `migrate`; if it fails, see `docker compose logs migrate`.
+
+### Updating to the version with login by email
+
+- **Retention:** `DATA_RETENTION_DAYS` and `UNCONFIRMED_ACCOUNT_RETENTION_DAYS` must be at least `1`. The application does not start with `0`, which used to delete everything at the next cleanup.
+- **Usernames:** new ones cannot contain `@`. Existing ones [keep working](../security/index.md#authentication-and-authorization), with one exception.
+- **Clients:** the answer to a login contains `username`. Nothing has to be changed for it.
 
 ### Updating to the version with bank accounts
 

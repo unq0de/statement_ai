@@ -78,7 +78,7 @@ curl -X POST http://localhost:8001/api/auth/register/confirm/ \
   -d '{"uid":"MQ","token":"d2kq8f-0c5a..."}'
 ```
 
-Log in and keep the access token in a variable:
+Log in and keep the access token in a variable. The email address works as `username`, too:
 
 ```bash
 TOKEN=$(curl -s -X POST http://localhost:8001/api/auth/login/ \
@@ -149,6 +149,19 @@ curl http://localhost:8001/api/transactions/ \
 
 The example shows one of the five entries. The texts and categories come from the AI, so yours can differ. If the status is `failed`, the reason is in `docker compose logs worker`; see [Troubleshooting](../troubleshooting/index.md#a-statement-ends-up-failed).
 
+## Step 6: Correct a category
+
+Take the `id` of a transaction from the answer above, here `5`, and choose one of the [categories](../api-reference/transactions.md#transaction-fields):
+
+```bash
+curl -X PATCH http://localhost:8001/api/transactions/5/ \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"category":"Secondary Income","apply_to_payee":true}'
+```
+
+With `apply_to_payee`, all transactions of this payee get the category, and so will future ones.
+
 ## Optional: open the admin
 
 ```bash
@@ -167,6 +180,7 @@ Your data is kept for the next start. `docker compose down -v` also deletes the 
 
 ## Next steps
 
+- [Building a client](../client-guide/index.md): connect your own app or website
 - [Features](../features/index.md): everything the API can do
 - [API reference](../api-reference/index.md): every endpoint
 - [Deployment](../deployment/index.md): what to do before real users come

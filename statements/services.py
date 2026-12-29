@@ -145,9 +145,10 @@ def _parse_answer(text):
 def _clean_text(value, max_length):
     if not isinstance(value, str):
         return ''
-    # PostgreSQL cannot store NUL characters. Mask before cutting, because half
-    # an IBAN would no longer be recognized.
-    return mask_ibans(value.replace('\0', '')).strip()[:max_length]
+    # PostgreSQL cannot store NUL characters or half of a surrogate pair. Mask
+    # before cutting, because half an IBAN would no longer be recognized.
+    value = value.replace('\0', '').encode(errors='ignore').decode()
+    return mask_ibans(value).strip()[:max_length]
 
 
 def _parse_amount(value):

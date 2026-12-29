@@ -127,10 +127,11 @@ def _opposite_pairs(rows):
         if row.amount:
             by_amount[abs(row.amount)][row.amount > 0].append(row)
     for outgoing, incoming in by_amount.values():
-        dates = [row.date for row in incoming]
+        # Day numbers, because a date cannot go beyond the years 1 and 9999.
+        days = [row.date.toordinal() for row in incoming]
         for row in outgoing:
-            start = bisect_left(dates, row.date - MAX_DISTANCE)
-            end = bisect_right(dates, row.date + MAX_DISTANCE)
+            start = bisect_left(days, row.date.toordinal() - MAX_DISTANCE.days)
+            end = bisect_right(days, row.date.toordinal() + MAX_DISTANCE.days)
             for other in incoming[start:end]:
                 yield row, other
 

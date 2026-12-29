@@ -21,9 +21,23 @@ docker compose logs migrate
 
 A setting is missing or unsafe, and the message in `docker compose logs migrate` names it. A missing `SECRET_KEY`, or the example value, always stops the start. With `DEBUG=0`, all [production checks](../configuration/index.md#production-checks) apply. For local work, set `DEBUG=1`.
 
+Numbers have a minimum. For example, `DATA_RETENTION_DAYS=0` is refused, because it would delete all statements; there is no value for "forever".
+
+## A password or key from `.env` is not accepted
+
+If the value contains a `$`, put it in single quotes: `EMAIL_HOST_PASSWORD='pa$word'`. To see what the containers receive, run `docker compose config`. The output contains all secrets, so do not share it.
+
 ## Every request returns 400 "Invalid HTTP_HOST header"
 
-`DEBUG=0`, and the hostname the client used is not in `ALLOWED_HOSTS`.
+`DEBUG=0`, and the hostname the client used is not in `ALLOWED_HOSTS`. This also happens with `curl http://localhost:8001/health/` on the server. Use the public address, or send its name:
+
+```bash
+curl -H "Host: api.example.com" http://localhost:8001/health/
+```
+
+## The browser reports a CORS error
+
+With `DEBUG=0`, the address of your website must be in `CORS_ALLOWED_ORIGINS`, exactly as the browser shows it: with `https://`, with the port if there is one, and without a slash at the end. `https://example.com` and `https://www.example.com` are two different addresses. An entry with a slash at the end stops the start of `migrate` with `corsheaders.E014`. If `curl` works and only the browser fails, this is the cause.
 
 ## Every request is redirected to HTTPS
 
@@ -47,10 +61,11 @@ Outside Docker, the default `POSTGRES_HOST` is `db`, which only exists inside Co
 
 ## The API returns 401
 
-A `401` means the token is missing, expired or revoked. Send `Authorization: Bearer <access_token>`, refresh the token or log in again. For a login that returns `401` with a correct password, there are three common reasons:
+A `401` means the token is missing, expired or revoked. Send `Authorization: Bearer <access_token>`, refresh the token or log in again. For a login that returns `401` with a correct password, there are four common reasons:
 
 - The account has not been confirmed yet. Use the link from the confirmation email, or request a new one.
 - The password no longer meets the current policy, and the error message says to reset it.
+- The username is an old one that contains `@` and equals the email address of someone else. Log in with your own email address instead.
 - The request to `/api/auth/login/2fa/` still carries an old `Authorization` header. Public endpoints must be called without it.
 
 Logging out everywhere, resetting the password, and enabling or disabling 2FA revoke all older tokens on purpose. Log in again afterwards.
@@ -123,6 +138,7 @@ docker compose exec worker python manage.py delete_expired_data
 ## Related pages
 
 - [Installation](../installation/index.md)
+- [Deployment](../deployment/index.md)
 - [Configuration](../configuration/index.md)
 - [Features](../features/index.md)
 - [API reference](../api-reference/index.md)

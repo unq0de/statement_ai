@@ -6,7 +6,7 @@ from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
 from rest_framework import serializers
@@ -18,6 +18,7 @@ from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from .account_numbers import mask_ibans, normalize_iban
 from .audit import record_audit_event
+from .authentication import resolve_username
 from .models import (
     Account,
     BankStatement,
@@ -43,12 +44,23 @@ from .usage import lock_user
 
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
-    email = serializers.EmailField(required=True, allow_blank=False)
+    email = serializers.EmailField(
+        required=True, allow_blank=False, max_length=User._meta.get_field('email').max_length
+    )
     password = serializers.CharField(write_only=True, trim_whitespace=False)
 
     class Meta:
         model = User
         fields = ['username', 'email', 'password']
+
+    def validate_username(self, value):
+        # Check the form that is stored. It can be longer or already taken.
+        value = User.normalize_username(value)
+        self.fields['username'].run_validators(value)
+        # Otherwise someone could take the email address of another person.
+        if '@' in value:
+            raise serializers.ValidationError('The username must not contain "@".')
+        return value
 
     def validate_password(self, value):
         attributes = {
@@ -65,12 +77,17 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         with transaction.atomic():
-            user = User.objects.create_user(
-                username=validated_data['username'],
-                email=validated_data['email'],
-                password=validated_data['password'],
-                is_active=False,
-            )
+            try:
+                with transaction.atomic():
+                    user = User.objects.create_user(
+                        username=validated_data['username'],
+                        email=validated_data['email'],
+                        password=validated_data['password'],
+                        is_active=False,
+                    )
+            except IntegrityError:  # Someone else took the name at the same moment.
+                message = User._meta.get_field('username').error_messages['unique']
+                raise serializers.ValidationError({'username': [message]}, code='unique') from None
             UserSecuritySettings.objects.create(user=user, email_confirmation_pending=True)
             record_audit_event(
                 'auth.registration.created',
@@ -133,12 +150,14 @@ class RateLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
 
     def validate(self, attrs):
         request = self.context.get('request')
-        username = attrs.get('username', '')
+        username = attrs.get('username', '')  # Or an email address.
 
         try:
             # Only checks the credentials. Tokens are issued below, once it is
             # clear that this login needs no second factor.
-            super(TokenObtainPairSerializer, self).validate(attrs)
+            super(TokenObtainPairSerializer, self).validate(
+                {**attrs, 'username': resolve_username(username)}
+            )
         except AuthenticationFailed:
             record_failed_login(request, username)
             record_audit_event(
@@ -193,7 +212,10 @@ class RateLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
             target_id=self.user.pk,
         )
         session = start_session(self.user, request, attrs.get('device_name', ''))
-        return issue_token_pair(self.user, security_settings.auth_version, session)
+        return {
+            **issue_token_pair(self.user, security_settings.auth_version, session),
+            'username': self.user.get_username(),
+        }
 
 
 class PasswordRevokingTokenRefreshSerializer(TokenRefreshSerializer):
@@ -384,7 +406,11 @@ class TransactionSerializer(serializers.ModelSerializer):
 class TransactionUpdateSerializer(serializers.Serializer):
     """Needs the transaction to change as `transaction` in the context."""
 
-    category = serializers.ChoiceField(choices=ALLOWED_CATEGORIES, required=False)
+    category = serializers.ChoiceField(
+        choices=ALLOWED_CATEGORIES, required=False,
+        # The standard message repeats the input, which may not be valid Unicode.
+        error_messages={'invalid_choice': 'This is not one of the categories.'},
+    )
     # Also change the other transactions of the payee, now and in the future.
     apply_to_payee = serializers.BooleanField(default=False)
     # Null returns to the automatic rules.

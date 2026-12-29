@@ -80,7 +80,7 @@ curl -X DELETE http://localhost:8001/api/auth/account/ \
 { "message": "Your account and all associated data were permanently deleted." }
 ```
 
-`400` with `{"error": "Incorrect password."}` if the password is wrong, or `{"error": "A valid two-factor or recovery code is required."}`. Limited to 5 attempts per hour.
+`400` with the code `wrong_password`, or `two_factor_code_required` if the two-factor code is missing or wrong. Limited to 5 attempts per hour.
 
 This deletes the user, all statements, all transactions and the stored PDF files, and it cannot be undone. Audit events and usage records are kept without a reference to the user until their own retention period ends.
 

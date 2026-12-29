@@ -61,9 +61,12 @@ TEMPORARY_ERRORS = (TemporaryProcessingError, httpx2.TransportError, Operational
 
 
 def _mark_failed(statement, event_type, message, code, details):
-    BankStatement.objects.filter(pk=statement.pk).update(
+    # A lost job is delivered again, so another worker may have been successful.
+    unfinished = BankStatement.objects.filter(pk=statement.pk).exclude(processing_status='completed')
+    if not unfinished.update(
         processing_status='failed', processing_error=message, error_code=code, is_processed=False
-    )
+    ):
+        return
     release_statement(statement.pk)
     record_audit_event(
         event_type,

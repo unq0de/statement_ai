@@ -136,8 +136,12 @@ class MonthlyUploadCount(models.Model):
 
 class TransactionQuerySet(models.QuerySet):
     def for_api(self):
-        """Load what TransactionSerializer needs without a query per row."""
-        return self.select_related('statement').prefetch_related(
+        """Load what TransactionSerializer needs without a query per row.
+
+        In the order of the statement. PostgreSQL has none of its own and would
+        move changed rows to the end.
+        """
+        return self.order_by('pk').select_related('statement').prefetch_related(
             models.Prefetch('suggested_matches', queryset=Transaction.objects.only('id').order_by('id'))
         )
 

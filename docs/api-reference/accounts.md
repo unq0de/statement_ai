@@ -25,6 +25,15 @@ Returns the accounts page by page.
 
 `last4` is `null` for an account that was added without a number.
 
+## Retrieve one account
+
+```http
+GET /api/accounts/<id>/
+Authorization: Bearer <access_token>
+```
+
+Returns one account in the shape above.
+
 ## Add an account
 
 ```http
@@ -48,7 +57,7 @@ Authorization: Bearer <access_token>
 Content-Type: application/json
 ```
 
-Accepts `name` and `iban`, and returns the account. `GET` on the same path returns it unchanged.
+Accepts `name` and `iban`, both optional, and returns the account. The errors are the same as when adding one.
 
 ## Delete an account
 

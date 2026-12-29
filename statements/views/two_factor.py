@@ -176,6 +176,8 @@ class TwoFactorEnableView(generics.GenericAPIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+            # The last used code belongs to an earlier secret, if there was one.
+            security_settings.last_totp_counter = None
             if not consume_totp_code(
                 security_settings, pending_secret, serializer.validated_data['code']
             ):
@@ -493,4 +495,6 @@ class TwoFactorLoginView(generics.GenericAPIView):
                 details={'two_factor': True},
             )
 
-        return Response(token_pair, status=status.HTTP_200_OK)
+        return Response(
+            {**token_pair, 'username': challenge.user.get_username()}, status=status.HTTP_200_OK
+        )

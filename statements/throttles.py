@@ -5,12 +5,15 @@ import time
 
 from django.conf import settings
 from django.core.cache import cache
-from rest_framework.exceptions import Throttled
+from rest_framework.exceptions import Throttled, ValidationError
+from rest_framework.serializers import CharField
 from rest_framework.throttling import BaseThrottle
 
 from .audit import record_audit_event
+from .authentication import resolve_username
 
-# Failed logins for one username from one address.
+# Failed logins for one username from one address. Logins with the email of an
+# account count for its username.
 FAILED_LOGIN_LIMIT = 5
 FAILED_LOGIN_WINDOW_SECONDS = 15 * 60
 
@@ -106,11 +109,14 @@ class FailureCounter:
 
 
 def _login_counters(request, username):
-    """Counters for (address + username) and for the username alone."""
+    """Counters for (address + username) and for the username alone.
+
+    `username` is the original input, see resolve_username().
+    """
     if request is None or not isinstance(username, str) or not username.strip():
         return []
 
-    name = username.strip().casefold()
+    name = resolve_username(username).casefold()
     counters = [
         FailureCounter(
             'login_failure_account',
@@ -161,7 +167,11 @@ def two_factor_failures(user):
 class FailedLoginThrottle(BaseThrottle):
     def allow_request(self, request, view):
         data = request.data
-        username = data.get('username') if hasattr(data, 'get') else None
+        try:
+            # Read it like the login itself, which also accepts a number.
+            username = CharField().run_validation(data.get('username') if hasattr(data, 'get') else None)
+        except ValidationError:
+            username = None  # The login refuses it without checking a password.
         self.wait_seconds = login_retry_after(request, username)
         return self.wait_seconds is None
 

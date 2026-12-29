@@ -36,11 +36,13 @@ Every `BankStatement` belongs to one Django user, and every `Transaction` belong
 
 Every endpoint requires a valid JWT unless it is explicitly public (registration, confirmation, resend, login, 2FA login, refresh, password reset). A missing or invalid token returns `401 Unauthorized`.
 
-Tokens can be revoked. A password change or reset invalidates all existing tokens, and enabling or disabling 2FA and logging out everywhere do too, through an `auth_version` claim that is checked on every request. Each refresh token is replaced when it is used and keeps working for another 60 seconds, so that a lost answer does not log the user out. This grace period ends at once when the session does. The refresh endpoint applies the same checks and also refuses inactive or deleted users.
+Tokens can be revoked. A password change or reset invalidates all existing tokens and logins that still wait for a second factor. Enabling or disabling 2FA and logging out everywhere also invalidate all tokens, through an `auth_version` claim that is checked on every request. Each refresh token is replaced when it is used and keeps working for another 60 seconds, so that a lost answer does not log the user out. This grace period ends at once when the session does. The refresh endpoint applies the same checks and also refuses inactive or deleted users.
 
 New accounts are inactive until the email address is confirmed. Accounts that an administrator disabled cannot use the confirmation flow to come back. One email address can belong to only one active account. Confirmation and password-reset links use different token types, are single-use, and expire after `PASSWORD_RESET_TIMEOUT` seconds (one hour by default). Their `uid` and `token` travel in the URL fragment, so browsers do not send them in HTTP requests or referrer headers.
 
 Emails are sent by the worker. Response times therefore do not reveal whether an address is registered, and no usable token passes through Redis. Registration does reveal whether a *username* is taken.
+
+Users can log in with their username or their email address. An unknown address goes through the same single password check as a wrong password and gets the same answer. New usernames cannot contain `@`, so nobody can register the email address of another person as a username. Older usernames with `@` still work, unless they equal the email address of another active account: then the owner of the address is meant, and the other user logs in with their own email address. The admin login accepts only the username.
 
 Password confirmation is required to delete an account and to start, disable or re-key two-factor authentication. With 2FA enabled, deleting the account also needs a code.
 
@@ -70,7 +72,7 @@ Requests for a password reset or a new confirmation email get the same answer wh
 
 ## Rate limiting
 
-Every request under `/api/` is rate-limited before authentication and permission checks. Global and per-endpoint quotas use atomic fixed-window counters in the Django cache. Requests carrying a valid, unexpired access token are counted per user; all others per IP address. Failed logins are counted per IP address and username, and repeated failures trigger a cooldown. A second counter covers all addresses together, which stops distributed guessing. The price is that someone who knows a username can lock its owner out for up to an hour. All limits are listed under [Configuration](../configuration/index.md#rate-limits).
+Every request under `/api/` is rate-limited before authentication and permission checks. Global and per-endpoint quotas use atomic fixed-window counters in the Django cache. Requests carrying a valid, unexpired access token are counted per user; all others per IP address. Failed logins are counted per IP address and username, and repeated failures trigger a cooldown. Attempts with the email address count for the username of the account, so using both gives no extra guesses. This has a side effect: someone who triggers the cooldown with an email address and then tries a username can see whether both belong to the same account. A second counter covers all addresses together, which stops distributed guessing. The price is that someone who knows a username can lock its owner out for up to an hour. All limits are listed under [Configuration](../configuration/index.md#rate-limits).
 
 Operational notes:
 
@@ -109,9 +111,21 @@ The database is a separate question. With Supabase, the region of the project de
 
 ## Audit log and usage records
 
-`AuditEvent` rows record, among other things: registration and confirmation; login success, failure, weak-password rejection and 2FA challenges; 2FA setup, enable, disable and failures; password-reset requests and completion; uploads accepted or refused by the monthly limit; processing started, completed, failed or not queued; statement deletion and bulk deletion; file downloads; data exports; account deletion; and rate-limit hits.
+Every `AuditEvent` has a time, the user, a type, the outcome and the ID of what was changed. These types exist:
 
-In Django admin, audit events cannot be added, changed or deleted by hand. Repeated rate-limit hits are recorded once per time window. API usage and AI usage records can be browsed and filtered but not added or edited. Usage tracking can be turned off with `API_USAGE_TRACKING_ENABLED=0`; audit events are always recorded.
+| Types | What is recorded |
+| --- | --- |
+| `auth.registration.*`, `auth.registration_confirmation.*` | Registration, requested links, confirmation and failed confirmation |
+| `auth.login.*`, `auth.logout`, `auth.session.ended` | Success, failure, rejected weak password, requested and failed second factor, logout, ended session |
+| `auth.password_reset.*` | Requested, completed, failed |
+| `auth.two_factor.*` | Setup, enabling, disabling, new recovery codes, and failed attempts of each |
+| `statement.*` | Upload accepted or refused by the monthly limit, processing and its result, another try, assigned account, download, deletion |
+| `transaction.updated`, `category_rule.deleted` | Corrections, with the names of the changed fields but not their values |
+| `account_record.*`, `own_name.*` | Bank accounts and own names added, changed or deleted |
+| `data.exported`, `account.deleted`, `account.delete.rejected` | Export and account deletion |
+| `api.rate_limit.exceeded` | The first refused request of each time window |
+
+In Django admin, audit events cannot be added, changed or deleted by hand. API usage and AI usage records can be browsed and filtered but not added or edited. Usage tracking can be turned off with `API_USAGE_TRACKING_ENABLED=0`; audit events are always recorded.
 
 ## Retention and erasure
 
@@ -165,7 +179,7 @@ select tablename from pg_tables where schemaname = 'public' and not rowsecurity;
 ## Before you go live
 
 - Work through the [deployment checklist](../deployment/index.md#checklist).
-- Rotate `GEMINI_API_KEY`, `MISTRAL_API_KEY` and `SECRET_KEY` if they may have been exposed.
+- [Replace](../deployment/index.md#replace-a-key) `GEMINI_API_KEY`, `MISTRAL_API_KEY` and `SECRET_KEY` if they may have been exposed.
 - Have an independent penetration test done before real customers use the service.
 
 ## Related pages

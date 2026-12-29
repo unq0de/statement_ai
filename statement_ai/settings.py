@@ -141,6 +141,11 @@ TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS = int(
 TWO_FACTOR_RECOVERY_CODE_COUNT = int(
     os.environ.get('TWO_FACTOR_RECOVERY_CODE_COUNT', '10')
 )
+# 0 does not mean "forever": the next cleanup would delete everything.
+if DATA_RETENTION_DAYS < 1:
+    raise RuntimeError('DATA_RETENTION_DAYS must be at least 1.')
+if UNCONFIRMED_ACCOUNT_RETENTION_DAYS < 1:
+    raise RuntimeError('UNCONFIRMED_ACCOUNT_RETENTION_DAYS must be at least 1.')
 if API_USAGE_RETENTION_DAYS < 1:
     raise RuntimeError('API_USAGE_RETENTION_DAYS must be at least 1.')
 if AUDIT_LOG_RETENTION_DAYS < 1:
@@ -165,6 +170,8 @@ else:
         raise RuntimeError('ALLOWED_HOSTS must list the public host names in production.')
     CORS_ALLOW_ALL_ORIGINS = False
     CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS')
+# Browsers hide this header from websites on another domain unless it is named here.
+CORS_EXPOSE_HEADERS = ['Retry-After']
 
 # --------------------------------------------------------------------------
 # HTTPS

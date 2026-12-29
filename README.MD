@@ -48,6 +48,7 @@ It is a backend for developers who build budgeting apps, finance dashboards or d
 - PDF upload up to 10 MB, with checks of type, content and size
 - Background processing with a status you can follow
 - Automatic retries after temporary errors, retries on request, and detection of stuck jobs
+- Error codes that tell the client why a statement failed and whether another try helps
 - The same file is never processed twice
 - Clients can ask what changed since their last visit
 - List, filter and sort statements, and download the original PDF
@@ -68,6 +69,7 @@ It is a backend for developers who build budgeting apps, finance dashboards or d
 - One list across all statements
 - Text search, and filters by statement, account, date and category
 - Corrected categories, also as a rule for all transactions of a payee
+- Doubtful categories are marked, and the AI learns from the corrections of the same user
 - Several bank accounts, recognized without storing the account number
 - Transfers between own accounts are recognized or suggested, so they do not count as spending
 - Sorting by date or amount
@@ -76,7 +78,7 @@ It is a backend for developers who build budgeting apps, finance dashboards or d
 ### Accounts and security
 
 - Registration with email confirmation, and a new link on request
-- Login with short-lived access tokens and refresh tokens that are replaced at every use
+- Login by username or email, with short-lived access tokens and refresh tokens that are replaced at every use
 - List of devices, and logout from one or all of them
 - Password reset by email, and configurable password rules
 - Two-factor authentication with an authenticator app and recovery codes
@@ -132,7 +134,11 @@ curl http://localhost:8001/health/
 
 The answer `{"status": "ok"}` means it is running.
 
-**Next:** [create a user and upload your first statement](docs/getting-started/index.md#step-3-create-a-user-and-log-in). For real users, follow the [deployment checklist](docs/deployment/index.md#checklist) instead of this local setup.
+**Next:**
+
+1. [Create a user and upload your first statement](docs/getting-started/index.md#step-3-create-a-user-and-log-in).
+2. [Connect your own app](docs/client-guide/index.md).
+3. [Deploy it for real users](docs/deployment/index.md). Do not use this local setup for that.
 
 ## How it works
 
@@ -158,12 +164,17 @@ All paths start with `/api`. Registration, login, token refresh and password res
 | Area | Endpoints |
 | --- | --- |
 | [Registration](docs/api-reference/authentication.md#register) | `POST /auth/register/`<br>`POST /auth/register/confirm/`<br>`POST /auth/register/resend-confirmation/` |
-| [Sessions](docs/api-reference/authentication.md#log-in) | `POST /auth/login/`<br>`POST /auth/login/2fa/`<br>`POST /auth/refresh/`<br>`POST /auth/logout/` |
+| [Login](docs/api-reference/authentication.md#log-in) | `POST /auth/login/`<br>`POST /auth/login/2fa/`<br>`POST /auth/refresh/`<br>`POST /auth/logout/` |
+| [Sessions](docs/api-reference/authentication.md#list-sessions) | `GET /auth/sessions/`<br>`DELETE /auth/sessions/<id>/` |
 | [Password reset](docs/api-reference/authentication.md#request-a-password-reset) | `POST /auth/password-reset/`<br>`POST /auth/password-reset/confirm/` |
 | [Two-factor authentication](docs/api-reference/authentication.md#two-factor-status) | `GET /auth/2fa/`<br>`POST /auth/2fa/setup/`<br>`POST /auth/2fa/enable/`<br>`POST /auth/2fa/disable/`<br>`POST /auth/2fa/recovery-codes/` |
-| [Statements](docs/api-reference/statements.md) | `POST /statements/upload/`<br>`GET /statements/`<br>`GET /statements/<id>/`<br>`GET /statements/<id>/status/`<br>`GET /statements/<id>/file/`<br>`GET /statements/analytics/`<br>`DELETE /statements/<id>/`<br>`DELETE /statements/delete-all/` |
-| [Transactions](docs/api-reference/transactions.md) | `GET /transactions/`<br>`GET /transactions/<id>/` |
-| [Account](docs/api-reference/account.md) | `GET /auth/export/`<br>`DELETE /auth/account/` |
+| [Statements](docs/api-reference/statements.md) | `POST /statements/upload/`<br>`GET /statements/`<br>`GET, PATCH, DELETE /statements/<id>/`<br>`GET /statements/<id>/status/`<br>`POST /statements/<id>/retry/`<br>`GET /statements/<id>/file/`<br>`GET /statements/analytics/`<br>`DELETE /statements/delete-all/` |
+| [Monthly usage](docs/api-reference/statements.md#monthly-usage) | `GET /usage/` |
+| [Transactions](docs/api-reference/transactions.md) | `GET /transactions/`<br>`GET, PATCH /transactions/<id>/` |
+| [Category rules](docs/api-reference/transactions.md#category-rules) | `GET /category-rules/`<br>`DELETE /category-rules/<id>/` |
+| [Bank accounts](docs/api-reference/accounts.md) | `GET, POST /accounts/`<br>`GET, PATCH, DELETE /accounts/<id>/` |
+| [Own names](docs/api-reference/transactions.md#own-names) | `GET, POST /own-names/`<br>`DELETE /own-names/<id>/` |
+| [Account and privacy](docs/api-reference/account.md) | `GET /auth/export/`<br>`DELETE /auth/account/` |
 
 `GET /health/` is outside `/api` and needs no login. The [API reference](docs/api-reference/index.md) has requests, responses and errors for every endpoint.
 
@@ -175,10 +186,11 @@ Read it here or on the [documentation website](https://unq0de.github.io/statemen
 | --- | --- |
 | [Getting started](docs/getting-started/index.md) | How do I process my first statement? |
 | [Features](docs/features/index.md) | What can it do, and what not? |
+| [Building a client](docs/client-guide/index.md) | How do I connect my own app or website? |
 | [API reference](docs/api-reference/index.md) | How do I call an endpoint? |
 | [Configuration](docs/configuration/index.md) | Which settings and limits are there? |
 | [Installation](docs/installation/index.md) | How do I choose a database, update, or run it without Docker? |
-| [Deployment](docs/deployment/index.md) | What do I need before real users come? |
+| [Deployment](docs/deployment/index.md) | How do I run it for real users, back it up and monitor it? |
 | [Security and privacy](docs/security/index.md) | How is data protected, and what are the limits? |
 | [Architecture](docs/architecture/index.md) | How is it built? |
 | [Development](docs/development/index.md) | How do I change the code and run the tests? |

@@ -40,8 +40,11 @@ def lock_user(user):
     """Serialize changes to the data of one user until the transaction ends.
 
     Accepts a user or an ID. Does nothing if the account was just deleted.
+
+    `no_key` still lets others store rows that refer to the user. Otherwise they
+    could wait for this transaction while it waits for them.
     """
-    User.objects.select_for_update().filter(pk=getattr(user, 'pk', user)).first()
+    User.objects.select_for_update(no_key=True).filter(pk=getattr(user, 'pk', user)).first()
 
 
 def count_statement(statement):

@@ -50,6 +50,7 @@ from ..two_factor import (
     requires_second_factor,
     verify_second_factor,
 )
+from ..usage import lock_user
 
 logger = logging.getLogger(__name__)
 
@@ -314,7 +315,7 @@ class PasswordResetConfirmView(generics.GenericAPIView):
         validated_data = serializer.validated_data
 
         with transaction.atomic():
-            user = User.objects.select_for_update().filter(
+            user = User.objects.select_for_update(no_key=True).filter(  # See lock_user().
                 pk=validated_data['user'].pk, is_active=True
             ).first()
             if user is None or not default_token_generator.check_token(
@@ -408,7 +409,10 @@ class AccountDeleteView(generics.GenericAPIView):
             target_type='user',
             target_id=user.pk,
         )
-        user.delete()  # Cascades to statements, their files and transactions.
+        with transaction.atomic():
+            # First, like every other change. Deleting starts with the statements.
+            lock_user(user)
+            user.delete()  # Cascades to statements, their files and transactions.
 
         return Response(
             {"message": "Your account and all associated data were permanently deleted."},

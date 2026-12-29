@@ -8,6 +8,8 @@ This page is the complete reference for settings, limits and fixed values. Other
 
 Settings are environment variables. With Docker Compose you put them in `.env`, and Compose passes them to the `web`, `migrate`, `worker` and `beat` containers. `.env.example` contains the ones you are most likely to change. After changing `.env`, run the `up` command again to apply it.
 
+Put a value that contains `$` in single quotes, for example `EMAIL_HOST_PASSWORD='pa$word'`. Otherwise Compose replaces the part after the `$`.
+
 For switches, `1`, `true`, `yes` and `on` mean on. Any other value means off.
 
 ## Core
@@ -18,7 +20,7 @@ For switches, `1`, `true`, `yes` and `on` mean on. Any other value means off.
 | `DEBUG` | `0` | `1` is for local development only: every host and CORS origin is allowed, emails go to the worker log, and error pages show internals. |
 | `ADMIN_ENABLED` | same as `DEBUG` | Serves the Django admin at `/admin/`. It can reach all data, so switch it on deliberately and enable 2FA for every admin account. |
 | `ALLOWED_HOSTS` | empty | Comma-separated hostnames. Required when `DEBUG=0`; `*` is refused. |
-| `CORS_ALLOWED_ORIGINS` | empty | Comma-separated origins. Only read when `DEBUG=0`. |
+| `CORS_ALLOWED_ORIGINS` | empty | Comma-separated addresses of websites that may call the API from a browser, with `https://` and without a path or a slash at the end: `https://app.example.com`. Only read when `DEBUG=0`. Mobile apps and servers do not need it. |
 | `NUM_PROXIES` | `0` | Number of trusted reverse proxies in front of the API. At `0` the connection's remote address is used and `X-Forwarded-For` is ignored. Above `0`, `X-Forwarded-For` and `X-Forwarded-Proto` are trusted, so the proxy must set both itself. |
 | `SECURE_SSL_REDIRECT` | on when `DEBUG=0` | Redirects HTTP to HTTPS, except `/health/`. |
 | `SECURE_HSTS_SECONDS` | one year when `DEBUG=0` | Browsers then refuse plain HTTP for this host. |
@@ -91,7 +93,7 @@ The `web` container runs gunicorn. These variables are read by the container sta
 | Variable | Default | Description |
 | --- | --- | --- |
 | `REFRESH_TOKEN_LIFETIME_DAYS` | `30` | A login ends after this many days without use, at least `1`. Every token refresh extends it. |
-| `PASSWORD_MIN_LENGTH` | `12` | Minimum password length. |
+| `PASSWORD_MIN_LENGTH` | `12` | Minimum password length, at least `1`. |
 | `PASSWORD_CHECK_USER_ATTRIBUTES` | `1` | Reject passwords too similar to the username or email. |
 | `PASSWORD_CHECK_COMMON` | `1` | Reject passwords on Django's common-password list. |
 | `PASSWORD_CHECK_NUMERIC` | `1` | Reject all-numeric passwords. |
@@ -138,8 +140,8 @@ If you leave `TWO_FACTOR_ENCRYPTION_KEY` empty, the key is derived from `SECRET_
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `DATA_RETENTION_DAYS` | `365` | Statements are deleted with their PDFs and transactions this many days after the **upload**, whatever period they cover. Users who want to compare several years need a higher value. |
-| `UNCONFIRMED_ACCOUNT_RETENTION_DAYS` | `7` | Accounts whose email was never confirmed are deleted after this time. |
+| `DATA_RETENTION_DAYS` | `365` | Statements are deleted with their PDFs and transactions this many days after the **upload**, whatever period they cover. Users who want to compare several years need a higher value. At least `1`; there is no value for "forever". |
+| `UNCONFIRMED_ACCOUNT_RETENTION_DAYS` | `7` | Accounts whose email was never confirmed are deleted after this time. At least `1`. |
 | `API_USAGE_TRACKING_ENABLED` | `1` | Records API and AI usage. Audit events are always recorded. |
 | `API_USAGE_RETENTION_DAYS` | `90` | Lifetime of API and AI usage records, at least `1`. |
 | `AUDIT_LOG_RETENTION_DAYS` | `365` | Lifetime of audit events, at least `1`. |
@@ -158,7 +160,7 @@ With `DEBUG=0`, the application only starts if all of these are true:
 - `PASSWORD_RESET_URL` and `REGISTRATION_CONFIRMATION_URL` are absolute HTTPS URLs.
 - With `DB_ENGINE=local`, `POSTGRES_PASSWORD` is private; with `DB_ENGINE=supabase`, host, user and password are set.
 
-A missing or published `SECRET_KEY` also stops the start with `DEBUG=1`.
+Some values stop the start with `DEBUG=1` as well: a missing or published `SECRET_KEY`, an unknown `AI_PROVIDER`, both kinds of email encryption at once, and numbers below the minimum given in the tables above.
 
 ## Rate limits
 
@@ -169,8 +171,8 @@ The limits are constants in the code, not environment variables: request limits 
 | Anonymous requests, all endpoints | 60 per minute | IP address |
 | Authenticated requests, all endpoints | 120 per minute | User |
 | `POST /api/auth/login/` | 10 per minute | IP address |
-| Failed login with the same IP and username | 5 failures, then a 15-minute cooldown | IP address and username |
-| Failed logins for one username from all addresses | 30 per hour | Username |
+| Failed login with the same IP and username | 5 failures, then a 15-minute cooldown | IP address and username. An email address counts as the username of its account. |
+| Failed logins for one username from all addresses | 30 per hour | Username, as above |
 | `POST /admin/login/` | 10 per 15 minutes | IP address |
 | `POST /api/auth/register/` | 5 per hour | IP address |
 | Registration confirm and resend | 10 per hour | IP address |
@@ -208,5 +210,6 @@ These can only be changed in the code:
 ## Related pages
 
 - [Installation](../installation/index.md)
+- [Building a client](../client-guide/index.md)
 - [Deployment](../deployment/index.md)
 - [Security](../security/index.md)

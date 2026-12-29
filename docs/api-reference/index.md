@@ -12,7 +12,7 @@ This page covers what applies to every request. The endpoints themselves are des
 - [Bank accounts](accounts.md): list, add, rename and delete
 - [Account and privacy](account.md): data export and account deletion
 
-There is no OpenAPI specification; these pages are the reference.
+There is no OpenAPI specification; these pages are the reference. If you are connecting an app for the first time, start with [Building a client](../client-guide/index.md), which shows the order of the calls.
 
 ## Base URL and format
 
@@ -36,7 +36,7 @@ Authorization: Bearer <access_token>
 
 When the access token expires, call `POST /api/auth/refresh/`. It returns a new access token **and a new refresh token**; the old refresh token stops working after 60 seconds, so store both. Tokens stop working earlier if the user ends the session, logs out everywhere, changes or resets the password, or enables or disables two-factor authentication. A request without a valid token to a protected endpoint returns `401 Unauthorized`.
 
-Send no `Authorization` header to the public endpoints. Most of them also answer `401` if the header contains an expired or revoked token.
+Send no `Authorization` header to the public endpoints, which are marked with "No" in the [overview](#endpoint-overview). Most of them also answer `401` if the header contains an expired or revoked token.
 
 ## Conventions
 
@@ -110,7 +110,7 @@ Server errors never contain internal details; those are only in the log.
 
 ## Rate limits
 
-Requests over a limit receive `429 Too Many Requests`, an `error` field and a `Retry-After` header in seconds. Quotas use fixed windows. The full table, including per-endpoint limits and the failed-login cooldown, is on the [Configuration](../configuration/index.md#rate-limits) page.
+Requests over a limit receive `429 Too Many Requests`, an `error` field and a `Retry-After` header in seconds. Websites in [`CORS_ALLOWED_ORIGINS`](../configuration/index.md#core) can read this header, too. Quotas use fixed windows. The full table, including per-endpoint limits and the failed-login cooldown, is on the [Configuration](../configuration/index.md#rate-limits) page.
 
 ## Endpoint overview
 
@@ -119,7 +119,7 @@ Requests over a limit receive `429 Too Many Requests`, an `error` field and a `R
 | `POST` | `/api/auth/register/` | No | Create an inactive account and send a confirmation email |
 | `POST` | `/api/auth/register/confirm/` | No | Activate an account |
 | `POST` | `/api/auth/register/resend-confirmation/` | No | Resend the confirmation email |
-| `POST` | `/api/auth/login/` | No | Log in and receive tokens, or a 2FA challenge |
+| `POST` | `/api/auth/login/` | No | Log in with username or email and receive tokens, or a 2FA challenge |
 | `POST` | `/api/auth/login/2fa/` | No | Complete a 2FA login with a TOTP or recovery code |
 | `POST` | `/api/auth/refresh/` | No | Exchange a refresh token for a new token pair |
 | `POST` | `/api/auth/logout/` | Yes | End this session or all sessions |
@@ -159,5 +159,6 @@ Requests over a limit receive `429 Too Many Requests`, an `error` field and a `R
 ## Related pages
 
 - [Getting started](../getting-started/index.md)
+- [Building a client](../client-guide/index.md)
 - [Features](../features/index.md)
 - [Configuration](../configuration/index.md)

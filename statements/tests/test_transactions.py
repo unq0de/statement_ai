@@ -120,6 +120,19 @@ class CategoryTests(TransactionTestCase):
                 self.assertEqual(statement.transactions.count(), 3)
 
 
+class OrderTests(TransactionTestCase):
+    def test_statement_keeps_the_order_of_its_transactions(self):
+        # Enough rows that PostgreSQL has to move a changed one to another place.
+        names = [f'Payee {number}' for number in range(200)]
+        statement = self.process(
+            {'ai_evaluation': '', 'transactions': [{**ROW, 'payee_payer': name} for name in names]}
+        )
+        self.patch(statement.transactions.get(payee_payer=names[100]), category=SHOPPING)
+
+        data = self.client.get(f'/api/statements/{statement.pk}/').data
+        self.assertEqual([row['payee_payer'] for row in data['transactions']], names)
+
+
 class CategoryExampleTests(TransactionTestCase):
     """Earlier decisions of the user are sent along with the next statement."""
 
