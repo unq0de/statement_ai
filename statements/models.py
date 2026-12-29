@@ -136,8 +136,12 @@ class MonthlyUploadCount(models.Model):
 
 class TransactionQuerySet(models.QuerySet):
     def for_api(self):
-        """Load what TransactionSerializer needs without a query per row."""
-        return self.select_related('statement').prefetch_related(
+        """Load what TransactionSerializer needs without a query per row.
+
+        In the order of the statement. PostgreSQL has none of its own and would
+        move changed rows to the end.
+        """
+        return self.order_by('pk').select_related('statement').prefetch_related(
             models.Prefetch('suggested_matches', queryset=Transaction.objects.only('id').order_by('id'))
         )
 
@@ -166,8 +170,10 @@ class Transaction(models.Model):
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     transaction_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
     category = models.CharField(max_length=60, default='Uncategorized')
-    # Chosen by the user for this transaction, not by Gemini or a rule.
+    # Chosen by the user for this transaction, not by the AI or a rule.
     category_edited = models.BooleanField(default=False)
+    # The AI had doubts, and neither a rule nor the user has decided since.
+    category_unsure = models.BooleanField(default=False)
     # See account_numbers.hash_iban(). Null if no number is printed.
     counterparty_hash = models.CharField(max_length=64, blank=True, null=True)
     # The next five are set by transfers.py. The source 'user' marks a decision
@@ -197,6 +203,7 @@ class Transaction(models.Model):
         if self.category_edited:
             other.category = self.category
             other.category_edited = True
+            other.category_unsure = False
         if self.own_transfer_source == 'user':
             other.own_transfer = self.own_transfer
             other.own_transfer_source = 'user'
@@ -259,6 +266,12 @@ class APIUsageRecord(models.Model):
 
 
 class GeminiUsageRecord(models.Model):
+    """One request to an AI provider. The name is from before there were several."""
+
+    PROVIDER_CHOICES = [
+        ('gemini', 'Google Gemini'),
+        ('mistral', 'Mistral'),
+    ]
     STATUS_CHOICES = [
         ('succeeded', 'Succeeded'),
         ('failed', 'Failed'),
@@ -278,16 +291,20 @@ class GeminiUsageRecord(models.Model):
         null=True,
         related_name='gemini_usage_records',
     )
+    provider = models.CharField(max_length=16, choices=PROVIDER_CHOICES, default='gemini')
     model_name = models.CharField(max_length=100)
     status = models.CharField(max_length=16, choices=STATUS_CHOICES)
     prompt_tokens = models.PositiveIntegerField(blank=True, null=True)
     completion_tokens = models.PositiveIntegerField(blank=True, null=True)
     total_tokens = models.PositiveIntegerField(blank=True, null=True)
+    # Mistral bills text recognition by page instead of by token.
+    pages = models.PositiveIntegerField(blank=True, null=True)
     duration_ms = models.PositiveIntegerField()
     error_type = models.CharField(max_length=100, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
+        verbose_name = 'AI usage record'
         ordering = ['-created_at']
         indexes = [
             models.Index(fields=['user', 'created_at']),

@@ -1,8 +1,29 @@
+from django.contrib.auth.models import User
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from .models import UserSecuritySettings, UserSession
 from .sessions import SESSION_CLAIM
+
+
+def resolve_username(login):
+    """The username for what someone typed at login: a username or an email.
+
+    Without an active account for the email, the input itself is returned, so
+    the normal password check runs and fails like for any unknown username.
+
+    Resolve the original input only once. The result can be an old username
+    that contains "@" and equals the email of someone else.
+    """
+    login = login.strip()
+    if '@' in login:
+        # At most one: the database allows an email for one active account only.
+        username = User.objects.filter(email__iexact=login, is_active=True).values_list(
+            'username', flat=True
+        ).first()
+        if username is not None:
+            return username
+    return User.normalize_username(login)  # Usernames are stored in this form.
 
 
 class SecurityVersionJWTAuthentication(JWTAuthentication):

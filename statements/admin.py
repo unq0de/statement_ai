@@ -44,25 +44,29 @@ class GeminiUsageRecordAdmin(admin.ModelAdmin):
         'created_at',
         'user',
         'statement',
+        'provider',
         'model_name',
         'status',
         'prompt_tokens',
         'completion_tokens',
         'total_tokens',
+        'pages',
         'duration_ms',
         'error_type',
     )
-    list_filter = ('model_name', 'status', 'created_at')
+    list_filter = ('provider', 'model_name', 'status', 'created_at')
     search_fields = ('user__username', 'user__email', 'model_name')
     date_hierarchy = 'created_at'
     readonly_fields = (
         'user',
         'statement',
+        'provider',
         'model_name',
         'status',
         'prompt_tokens',
         'completion_tokens',
         'total_tokens',
+        'pages',
         'duration_ms',
         'error_type',
         'created_at',

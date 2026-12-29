@@ -8,17 +8,20 @@ from urllib.parse import parse_qs, urlsplit
 
 import pyotp
 from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import MD5PasswordHasher
 from django.core import mail
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from ..models import AuditEvent, UserSession
+from ..extraction import record_ai_usage
+from ..models import AuditEvent, BankStatement, GeminiUsageRecord, UserSession
 from ..two_factor import (
     create_login_challenge,
     encrypt_totp_secret,
@@ -26,6 +29,7 @@ from ..two_factor import (
     get_security_settings,
     issue_token_pair,
 )
+from ..usage import lock_user
 
 User = get_user_model()
 PASSWORD = 'StrongPass123!'
@@ -156,6 +160,34 @@ class RegistrationSecurityTests(AccountTestCase):
         self.assertTrue(any('carol' in message.body for message in mail.outbox))
 
 
+    def test_new_usernames_cannot_look_like_an_email_address(self):
+        response = self.register('victim@example.com', 'mallory@example.com')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data['username'], ['The username must not contain "@".'])
+        self.assertFalse(User.objects.filter(email='mallory@example.com').exists())
+
+
+    def test_usernames_are_compared_in_the_form_in_which_they_are_stored(self):
+        # Django stores usernames in the Unicode form NFKC: a full-width "a" becomes "a".
+        for name in ('\uff41lice', '\ufdfa', 'x' * 149 + '\ufb03'):
+            with self.subTest(name):
+                self.assertEqual(self.register(name).status_code, 400)
+        self.assertEqual(self.register('x\u00b2').data['username'], 'x2')
+        User.objects.filter(username='x2').update(is_active=True)
+        self.assertEqual(self.login('x\u00b2').status_code, 200)
+
+    def test_same_username_at_the_same_time(self):
+        # Both requests passed the check before either was stored.
+        with patch('rest_framework.validators.UniqueValidator.__call__'):
+            response = self.register('alice')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual([error.code for error in response.data['username']], ['unique'])
+
+    def test_too_long_email_is_invalid_input_not_a_server_error(self):
+        self.assertEqual(self.register(email='a' * 250 + '@example.com').status_code, 400)
+
+
 class EmailLimitTests(AccountTestCase):
     def attempt(self, path, **kwargs):
         return [self.client.post(path, **kwargs).status_code for _ in range(2)]
@@ -194,7 +226,110 @@ class EmailLimitTests(AccountTestCase):
         self.assertEqual((known.status_code, known.data), (unknown.status_code, unknown.data))
 
 
+class EmailLoginTests(AccountTestCase):
+    def test_username_and_email_reach_the_same_account(self):
+        for name in ('alice', ' alice ', 'alice@example.com', 'ALICE@Example.com', ' alice@example.com '):
+            with self.subTest(name):
+                response = self.login(name)
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(set(response.data), {'access', 'refresh', 'username'})
+                self.assertEqual(response.data['username'], 'alice')
+
+    def test_second_factor_is_still_required(self):
+        secret = self.enable_two_factor()
+        challenge = self.login('alice@example.com')
+        self.assertEqual(set(challenge.data), {'mfa_required', 'challenge', 'expires_in'})
+
+        response = self.post('/api/auth/login/2fa/', {
+            'challenge': challenge.data['challenge'], 'code': pyotp.TOTP(secret).now(),
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.data), {'access', 'refresh', 'username'})
+        self.assertEqual(response.data['username'], 'alice')
+
+    def test_failures_do_not_reveal_whether_the_account_exists(self):
+        self.register('carol', 'carol@example.com')  # Never confirmed.
+        encode, results = MD5PasswordHasher.encode, []
+        for name, password in (
+            ('alice@example.com', 'wrong'), ('nobody@example.com', 'wrong'), ('carol@example.com', PASSWORD),
+        ):
+            with (
+                patch.object(MD5PasswordHasher, 'encode', autospec=True, side_effect=encode) as hashing,
+                CaptureQueriesContext(connection) as queries,
+            ):
+                response = self.login(name, password)
+            self.assertEqual(hashing.call_count, 1, name)  # One password check.
+            results.append((response.status_code, response.data, len(queries)))
+
+        self.assertEqual(results[0][0], 401)
+        self.assertEqual(results[0][1]['code'], 'no_active_account')
+        self.assertEqual(results[1:], [results[0]] * 2)
+
+    def test_email_of_a_disabled_account_does_not_hide_the_active_one(self):
+        User.objects.create_user('former', 'alice@example.com', 'Other-Pass-987!', is_active=False)
+        self.assertEqual(self.login('alice@example.com').data['username'], 'alice')
+        self.assertEqual(self.login('alice@example.com', 'Other-Pass-987!').status_code, 401)
+
+    def test_existing_usernames_with_an_at_sign(self):
+        User.objects.create_user('bob@work', 'bob@example.com', PASSWORD)
+        User.objects.create_user('alice@example.com', 'mallory@example.com', 'Other-Pass-987!')
+
+        self.assertEqual(self.login('bob@work').data['username'], 'bob@work')
+        # The owner of an address comes before an account that is only named like it.
+        self.assertEqual(self.login('alice@example.com').data['username'], 'alice')
+        self.assertEqual(self.login('alice@example.com', 'Other-Pass-987!').status_code, 401)
+
+    def test_unusable_characters_are_invalid_input_not_a_server_error(self):
+        for name in ('a\\u0000', 'a\\u0000@example.com', '\\ud800', '\\ud800@example.com'):
+            with self.subTest(name):
+                response = self.client.post(
+                    '/api/auth/login/', f'{{"username": "{name}", "password": "x"}}',
+                    content_type='application/json',
+                )
+                self.assertEqual(response.status_code, 400)
+
+
 class LoginProtectionTests(AccountTestCase):
+    def test_username_and_email_share_the_failure_counters(self):
+        names = ['alice', 'alice@example.com', ' ALICE@example.com ']
+        for first, second in (names[:2], names[1::-1], names[1:]):
+            with self.subTest(first=first, second=second), limits():
+                cache.clear()
+                codes = [self.login(name, 'wrong').status_code for name in [first, second, first, second, first]]
+                self.assertEqual(codes, [401] * 5)
+                self.assertEqual([self.login(name).status_code for name in names], [429] * 3)
+
+    def test_username_sent_as_a_number_is_counted_too(self):
+        User.objects.create_user('12345', 'number@example.com', PASSWORD)
+        with limits():
+            codes = [self.login(12345, 'wrong').status_code for _ in range(6)]
+            self.assertEqual(codes, [401] * 5 + [429])
+            self.assertEqual(self.login('12345').status_code, 429)
+
+    def test_counter_for_all_addresses_is_shared_too(self):
+        with limits(), patch('statements.throttles.ACCOUNT_FAILED_LOGIN_LIMIT', 6):
+            for number in range(6):
+                name = 'alice' if number % 2 else 'alice@example.com'
+                self.login(name, 'wrong', REMOTE_ADDR=f'10.0.0.{number}')
+            for name in ('alice', 'alice@example.com'):
+                self.assertEqual(self.login(name, REMOTE_ADDR='10.0.1.1').status_code, 429)
+
+    def test_login_with_email_clears_failures_of_the_username(self):
+        with limits():
+            for _ in range(4):
+                self.login('alice', 'wrong')
+            self.assertEqual(self.login('alice@example.com').status_code, 200)
+            self.assertEqual([self.login('alice', 'wrong').status_code for _ in range(5)], [401] * 5)
+
+    def test_usernames_like_a_foreign_email_keep_the_counters_apart(self):
+        User.objects.create_user('alice@example.com', 'mallory@example.com', PASSWORD)
+        with limits():
+            for _ in range(5):
+                self.login('mallory@example.com', 'wrong')
+            self.assertEqual(self.login('mallory@example.com').status_code, 429)
+            self.assertEqual(self.login('alice@example.com').status_code, 200)
+
     def test_password_guessing_is_capped_per_account_across_addresses(self):
         with limits(), patch('statements.throttles.ACCOUNT_FAILED_LOGIN_LIMIT', 6):
             for number in range(6):
@@ -216,6 +351,28 @@ class LoginProtectionTests(AccountTestCase):
             })
 
         self.assertEqual(response.status_code, 429)
+
+    def test_two_factor_can_be_set_up_again_at_once(self):
+        """The last used code belongs to the old secret and says nothing about the new one."""
+        with limits():
+            for _ in range(2):
+                self.authenticate_with_token()
+                secret = self.post('/api/auth/2fa/setup/', {'password': PASSWORD}).data['secret']
+                code = pyotp.TOTP(secret).generate_otp(int(time.time() // 30) + 1)
+                self.assertEqual(self.post('/api/auth/2fa/enable/', {'code': code}).status_code, 200)
+                security = get_security_settings(self.user)
+                security.two_factor_enabled = False  # As if disabled with an even later code.
+                security.save()
+
+    def test_new_password_ends_logins_that_wait_for_the_second_factor(self):
+        secret = self.enable_two_factor()
+        challenge = self.login().data['challenge']
+        self.user.set_password('Another-Pass-987!')
+        self.user.save()
+
+        response = self.post('/api/auth/login/2fa/', {'challenge': challenge, 'code': pyotp.TOTP(secret).now()})
+
+        self.assertEqual(response.status_code, 401)
 
     def test_non_ascii_digits_are_an_invalid_code_not_a_server_error(self):
         self.enable_two_factor()
@@ -458,6 +615,84 @@ class ParallelRefreshTests(TransactionTestCase):
 
         self.assertIn(results[0], (200, 401))
         self.assertFalse(UserSession.objects.exists())
+
+
+class ParallelChangeTests(TransactionTestCase):
+    """Two requests of one user that need the same rows in a different order."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user('alice', 'alice@example.com', PASSWORD)
+        self.tokens = APIClient().post('/api/auth/login/', {'username': 'alice', 'password': PASSWORD}).data
+        self.client = self.api()
+        self.locked = Event()
+
+    def api(self):
+        client = APIClient(raise_request_exception=False)
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.tokens['access']}")
+        return client
+
+    def in_parallel(self, method, path, data):
+        """Send the request as soon as `self.locked` is set."""
+        def run():
+            self.locked.wait(5)
+            self.parallel_status = getattr(self.api(), method)(path, data, format='json').status_code
+            connection.close()
+
+        thread = Thread(target=run)
+        thread.start()
+        self.addCleanup(thread.join)
+        return thread
+
+    def wait_for_parallel_request(self):
+        self.locked.set()
+        time.sleep(0.5)  # It now holds everything it can get.
+
+    def test_refresh_while_two_factor_is_enabled(self):
+        secret = self.client.post('/api/auth/2fa/setup/', {'password': PASSWORD}).data['secret']
+        thread = self.in_parallel('post', '/api/auth/refresh/', {'refresh': self.tokens['refresh']})
+
+        def slowly(user):
+            self.wait_for_parallel_request()
+            return generate_recovery_codes(user)
+
+        with patch('statements.views.two_factor.generate_recovery_codes', side_effect=slowly):
+            response = self.client.post('/api/auth/2fa/enable/', {'code': pyotp.TOTP(secret).now()})
+        thread.join()
+
+        self.assertEqual((response.status_code, self.parallel_status), (200, 401))
+
+    def test_account_deletion_while_a_statement_is_stored(self):
+        statement = BankStatement.objects.create(user=self.user)
+        thread = self.in_parallel('delete', '/api/auth/account/', {'password': PASSWORD})
+
+        with transaction.atomic():
+            lock_user(self.user)
+            self.wait_for_parallel_request()
+            BankStatement.objects.filter(pk=statement.pk).update()
+        thread.join()
+
+        self.assertEqual(self.parallel_status, 200)
+        self.assertFalse(BankStatement.objects.exists())
+
+
+    def test_usage_is_recorded_while_the_statement_is_deleted(self):
+        statement = BankStatement.objects.create(user=self.user)
+
+        def record():
+            self.locked.wait(5)
+            record_ai_usage(statement, 'gemini', 'model', time.monotonic())
+            connection.close()
+
+        thread = Thread(target=record)
+        thread.start()
+        with transaction.atomic():
+            BankStatement.objects.filter(pk=statement.pk).delete()
+            self.wait_for_parallel_request()
+        thread.join()
+
+        usage = GeminiUsageRecord.objects.get()
+        self.assertEqual((usage.user, usage.statement), (self.user, None))
 
 
 class AdminLoginTests(AccountTestCase):

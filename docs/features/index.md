@@ -19,11 +19,11 @@ This page describes everything Statement AI does, and what it deliberately leave
 | `completed` | Transactions and summary are stored |
 | `failed` | Given up; `error_code` says why, and the user can start it again |
 
-**Retries.** Temporary problems such as timeouts or an overloaded Gemini are retried up to three times with growing pauses. Permanent errors fail at once, because repeating them would only cost money. A retry never creates duplicate transactions.
+**Retries.** Temporary problems such as timeouts or an overloaded AI are retried up to three times with growing pauses. Permanent errors fail at once, because repeating them would only cost money. A retry never creates duplicate transactions.
 
 **Another try.** Users can have a failed statement processed again up to three times, without a new upload. Failed statements do not count towards the monthly limit.
 
-**Duplicates.** The same file uploaded twice is recognized by its checksum. It is neither sent to Gemini nor counted again; the API names the statement that already exists.
+**Duplicates.** The same file uploaded twice is recognized by its checksum. It is neither sent to the AI nor counted again; the API names the statement that already exists.
 
 **Finding changes.** Apps that keep a copy of the data can ask for the statements that changed or were deleted since their last visit.
 
@@ -33,17 +33,19 @@ This page describes everything Statement AI does, and what it deliberately leave
 
 ## AI extraction
 
-**What Gemini extracts.** For each transaction: date, counterparty, description, signed amount, type and category. For each statement: a summary of at most three sentences and, if printed, the period, the balances, the currency and the bank. All texts are in English, whatever language the statement uses.
+**What the AI extracts.** For each transaction: date, counterparty, description, signed amount, type and category. For each statement: a summary of at most three sentences and, if printed, the period, the balances, the currency and the bank. All texts are in English, whatever language the statement uses.
 
 **Fixed lists.** There are 15 categories and 8 transaction types, so results can be compared and grouped. Both lists are in the [transaction reference](../api-reference/transactions.md#transaction-fields).
+
+**Doubtful categories.** The AI marks a transaction with `category_unsure` if it does not know the merchant or if two categories fit about equally well. Apps can then ask the user to choose or confirm the category.
 
 **Checked answers.** Every row is checked before it is stored. A row without a valid date, amount or type is skipped, and the statement reports how many were skipped in `skipped_transactions`. An unknown category becomes `Miscellaneous & Other`. Amounts are stored as exact decimals.
 
 **Check of the balances.** If the statement shows an opening and a closing balance, the API checks whether the transactions add up to the difference. `balance_matches` tells the user whether anything is missing.
 
-**Protection against hidden instructions.** Gemini is told to treat the PDF as data and to ignore instructions inside it. This lowers the risk but cannot rule it out, so clients should [treat AI texts as untrusted](../security/index.md#input-validation-and-gemini-output).
+**Protection against hidden instructions.** The AI is told to treat the document as data and to ignore instructions inside it. This lowers the risk but cannot rule it out, so clients should [treat AI texts as untrusted](../security/index.md#input-validation-and-ai-output).
 
-**Choice of model.** The model, the timeout and a monthly upload limit per user can be [configured](../configuration/index.md#gemini).
+**Choice of AI.** Google Gemini or Mistral, for the whole server. Mistral is used through its EU endpoint. If the chosen provider fails, the statement fails; it is never sent to the other one. The models, the timeout and a monthly upload limit per user can be [configured](../configuration/index.md#ai) as well.
 
 AI output can be wrong even when it passes all checks. Compare it with the original before you rely on it.
 
@@ -56,7 +58,9 @@ Transactions from all statements are available in one list. It can be:
 - sorted by date or amount, in both directions
 - read page by page, with up to 200 entries per page
 
-Users can correct the category of a transaction, for this one or for every transaction of the same payee. In the second case the API remembers the choice for future statements. Gemini never overwrites a category the user has chosen.
+Users can correct the category of a transaction, for this one or for every transaction of the same payee. In the second case the API remembers the choice for future statements. The AI never overwrites a category the user has chosen.
+
+**Learning from corrections.** With each new statement, the AI receives up to 100 of the user's own decisions as examples: first the saved rules, then single corrections, the newest first. This helps it with other spellings of the same merchant. Payees in `Transfers & P2P` are left out, because they are mostly private persons. Saved rules are still applied afterwards and always win over the AI. See [what is sent](../security/index.md#third-party-data-transfer).
 
 ## Bank accounts
 
@@ -68,7 +72,7 @@ Users can have several bank accounts. The API recognizes the account of a statem
 
 **Registration.** New accounts must confirm their email address. The link works once and expires after an hour. Users can request a new one. Accounts that are never confirmed are deleted after a week.
 
-**Login.** A login returns a short-lived access token and a refresh token that is replaced every time it is used. A login lasts until it is unused for 30 days. If the answer to a refresh gets lost, it can be repeated for a minute. Users can see on which devices they are logged in, and end one session or all of them. A password reset, and turning 2FA on or off, also ends all sessions.
+**Login.** Users log in with their username or their email address. A login returns a short-lived access token and a refresh token that is replaced every time it is used. A login lasts until it is unused for 30 days. If the answer to a refresh gets lost, it can be repeated for a minute. Users can see on which devices they are logged in, and end one session or all of them. A password reset, and turning 2FA on or off, also ends all sessions.
 
 **Passwords.** By default a password needs 12 characters and one special character, and must not be common, only digits, or similar to the username or email. Every rule can be configured. If the rules become stricter, users with a weaker password are asked to reset it at the next login.
 
@@ -94,7 +98,7 @@ Users can have several bank accounts. The API recognizes the account of a statem
 
 **Audit log.** Security events and data changes are recorded, from logins to downloads and deletions. Events cannot be edited in the admin.
 
-**Usage records.** One record per API request (route, status, duration, size) and one per Gemini request (model, tokens, duration, error type). They contain no request bodies, search terms or IP addresses, and can be turned off.
+**Usage records.** One record per API request (route, status, duration, size) and one per request to the AI (provider, model, tokens or pages, duration, error type). They contain no request bodies, search terms or IP addresses, and can be turned off.
 
 **Admin.** A Django admin shows these records. Outside development it is off until you enable it. Its login has a rate limit and asks for the second factor of accounts that use 2FA.
 
@@ -108,7 +112,7 @@ Users can have several bank accounts. The API recognizes the account of a statem
 
 ## What it does not do
 
-- It does not read PDFs locally. Every file is sent in full to Google Gemini.
+- It does not read PDFs locally. Every file is sent in full to Google Gemini or Mistral.
 - It does not calculate totals, averages or budgets.
 - It does not let users create or delete single transactions, or change their date, amount or text.
 - It recognizes duplicates only if the files are identical. Two different PDFs of the same month become two statements.
@@ -119,6 +123,7 @@ Users can have several bank accounts. The API recognizes the account of a statem
 ## Related pages
 
 - [Getting started](../getting-started/index.md)
+- [Building a client](../client-guide/index.md)
 - [API reference](../api-reference/index.md)
 - [Security and privacy](../security/index.md)
 - [Architecture](../architecture/index.md)

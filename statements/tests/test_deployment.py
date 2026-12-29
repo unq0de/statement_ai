@@ -57,6 +57,13 @@ class ProductionSettingsTests(SimpleTestCase):
             {'SECRET_KEY': 'fallback-secret-key', 'DEBUG': '1'},
             {'SECRET_KEY': None, 'DEBUG': '1'},
             {'GEMINI_API_KEY': 'your-gemini-api-key'},
+            {'AI_PROVIDER': 'openai'},
+            {'AI_PROVIDER': 'mistral'},  # Its own key is missing.
+            {'MISTRAL_BASE_URL': 'http://api.eu.mistral.ai'},
+            {'AI_MONTHLY_LIMIT_PER_USER': '-1'},
+            {'DATA_RETENTION_DAYS': '0'},  # Would delete every statement.
+            {'DATA_RETENTION_DAYS': '-1'},
+            {'UNCONFIRMED_ACCOUNT_RETENTION_DAYS': '0'},
             {'ACCOUNT_NUMBER_KEY': None},
             {'ACCOUNT_NUMBER_KEY': 'too-short'},
             {'ACCOUNT_NUMBER_KEY': PRODUCTION['SECRET_KEY']},
@@ -82,6 +89,34 @@ class ProductionSettingsTests(SimpleTestCase):
         self.assertEqual(values['SECURE_PROXY_SSL_HEADER'], ['HTTP_X_FORWARDED_PROTO', 'https'])
         self.assertEqual(values['ALLOWED_HOSTS'], ['api.example.com', '.example.org'])
         self.assertFalse(values['ADMIN_ENABLED'] or values['CORS_ALLOW_ALL_ORIGINS'])
+
+    def test_only_the_chosen_ai_needs_a_key(self):
+        values = self.values(
+            'AI_PROVIDER', 'MISTRAL_BASE_URL', AI_PROVIDER='Mistral', MISTRAL_API_KEY='key', GEMINI_API_KEY=None
+        )
+        self.assertEqual(values, {'AI_PROVIDER': 'mistral', 'MISTRAL_BASE_URL': 'https://api.eu.mistral.ai'})
+        self.assertEqual(self.values('AI_PROVIDER', AI_PROVIDER='')['AI_PROVIDER'], 'gemini')
+
+    def test_former_names_of_the_limits_still_work(self):
+        names = ('AI_MONTHLY_LIMIT_PER_USER', 'AI_TIMEOUT_SECONDS')
+        old = {'GEMINI_MONTHLY_LIMIT_PER_USER': '50', 'GEMINI_TIMEOUT_SECONDS': '90'}
+        self.assertEqual(self.values(*names), dict(zip(names, (0, 180), strict=True)))
+        self.assertEqual(self.values(*names, **old), dict(zip(names, (50, 90), strict=True)))
+        new = {'AI_MONTHLY_LIMIT_PER_USER': '0', 'AI_TIMEOUT_SECONDS': '60'}
+        self.assertEqual(self.values(*names, **old, **new), dict(zip(names, (0, 60), strict=True)))
+
+    def test_mistral_gets_more_time(self):
+        mistral = {'AI_PROVIDER': 'mistral', 'MISTRAL_API_KEY': 'key'}
+        for changes, expected in (
+            ({}, 180), (mistral, 600), ({**mistral, 'AI_TIMEOUT_SECONDS': ''}, 600),
+            ({**mistral, 'AI_TIMEOUT_SECONDS': '90'}, 90),
+        ):
+            with self.subTest(changes):
+                values = self.values('AI_TIMEOUT_SECONDS', 'STUCK_STATEMENT_MINUTES', **changes)
+                self.assertEqual(values['AI_TIMEOUT_SECONDS'], expected)
+                self.assertLess(expected + 120, values['STUCK_STATEMENT_MINUTES'] * 60)
+        self.assertNotEqual(self.load(AI_TIMEOUT_SECONDS='3500').returncode, 0)
+        self.assertNotEqual(self.load(AI_TIMEOUT_SECONDS='-5').returncode, 0)
 
     def test_forwarded_protocol_is_only_trusted_behind_a_proxy(self):
         self.assertIsNone(self.values('SECURE_PROXY_SSL_HEADER', NUM_PROXIES='0')['SECURE_PROXY_SSL_HEADER'])

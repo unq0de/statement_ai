@@ -54,7 +54,7 @@ Validation runs in this order, and the first failure wins:
 | `409` | `{"error": "This file has already been uploaded.", "code": "duplicate_statement", "statement_id": 1}` | The same file already belongs to a statement of the user. Nothing is processed or counted. If that statement failed, [process it again](#process-a-failed-statement-again). |
 | `413` | `{"error": "Request body too large.", "code": "request_too_large"}` | The request is larger than 11 MB. |
 | `429` | `{"error": "Rate limit exceeded.", "code": "rate_limited"}` | More than 20 uploads in an hour. |
-| `429` | `{"error": "Monthly statement processing limit reached.", "code": "monthly_limit_reached", "limit": 20, "used": 20}` | `GEMINI_MONTHLY_LIMIT_PER_USER` reached. `Retry-After` counts down to the start of next month. |
+| `429` | `{"error": "Monthly statement processing limit reached.", "code": "monthly_limit_reached", "limit": 20, "used": 20}` | `AI_MONTHLY_LIMIT_PER_USER` reached. `Retry-After` counts down to the start of next month. |
 | `503` | `{"error": "The file could not be stored for processing.", "code": "storage_failed"}` | Storing the file failed. |
 | `503` | `{"error": "Processing could not be queued.", "code": "queue_failed", "statement_id": 1, "processing_status": "failed"}` | The file was stored but the job could not be queued, for example because Redis is down. The statement stays as `failed`. |
 
@@ -89,17 +89,17 @@ Authorization: Bearer <access_token>
 | `error_code` | Meaning | Does another try help? |
 | --- | --- | --- |
 | `not_a_statement` | The PDF is not a bank or card statement. | No |
-| `password_protected` | The PDF is encrypted and Gemini could not open it. | No, upload a version without a password |
-| `ai_unavailable` | Gemini refused the request or could not be reached. | Usually, later |
+| `password_protected` | The PDF is encrypted and the AI could not open it. | No, upload a version without a password |
+| `ai_unavailable` | The AI refused the request or could not be reached. | Usually, later |
 | `timeout` | Processing took too long. | Usually |
-| `invalid_ai_answer` | The answer from Gemini was unusable. | Sometimes |
+| `invalid_ai_answer` | The answer from the AI was unusable. | Sometimes |
 | `internal_error` | A problem on the server, for example with the queue or the storage. | Usually |
 
 `error_code` is `null` unless the status is `failed`. It is also `null` for statements that failed before this field existed.
 
-If `skipped_transactions` is above `0`, Gemini returned that many rows without a usable date, amount or type. They are missing from the result, so tell the user that it is incomplete.
+If `skipped_transactions` is above `0`, the AI returned that many rows without a usable date, amount or type. They are missing from the result, so tell the user that it is incomplete.
 
-The real exception is only in the worker log and in the Gemini usage record, never in the API response.
+The real exception is only in the worker log and in the AI usage record, never in the API response.
 
 ## Process a failed statement again
 
@@ -292,7 +292,7 @@ Nothing is aggregated and no ordering is applied. Statements that are pending, f
 | `processing_status` | string | `pending`, `processing`, `completed` or `failed`. |
 | `error_code` | string or null | Why processing failed. See [the values](#check-processing-status). |
 | `is_processed` | boolean | `true` once processing finished successfully. |
-| `skipped_transactions` | integer | Rows Gemini returned that could not be used. |
+| `skipped_transactions` | integer | Rows the AI returned that could not be used. |
 | `ai_evaluation` | string or null | Written by the AI, at most 2000 characters. It is based on the uploaded PDF, so treat it as untrusted text: escape it and do not turn links in it into clickable ones. |
 | `period_start`, `period_end` | date or null | The period printed on the statement. |
 | `opening_balance`, `closing_balance` | string or null | The printed balances, as decimals with two places. Negative if the account is overdrawn. |
@@ -301,7 +301,7 @@ Nothing is aggregated and no ordering is applied. Statements that are pending, f
 | `bank_name` | string or null | Name of the bank. Untrusted text, like `ai_evaluation`. |
 | `transactions` | array | Detail endpoint only. See the [transaction fields](transactions.md#transaction-fields). |
 
-Values that are not printed, or that Gemini returned in an unusable form, are `null`. This includes all statements processed before these fields existed.
+Values that are not printed, or that the AI returned in an unusable form, are `null`. This includes all statements processed before these fields existed.
 
 ## Related pages
 

@@ -33,7 +33,7 @@ from ..models import (
     Transaction,
     UserSecuritySettings,
 )
-from ..services import StatementProcessingError, process_pdf_statement_with_gemini
+from ..services import StatementProcessingError, process_pdf_statement
 from ..tasks import fail_stuck_statements_task, process_statement_task
 
 User = get_user_model()
@@ -88,7 +88,7 @@ class StatementTestCase(TestCase):
 
     def fail_processing(self, statement_id, error=None):
         error = error or StatementProcessingError('x', 'invalid_ai_answer')
-        with patch('statements.tasks.process_pdf_statement_with_gemini', side_effect=error) as call:
+        with patch('statements.tasks.process_pdf_statement', side_effect=error) as call:
             process_statement_task.apply(args=[statement_id], throw=False)
         return call.call_count
 
@@ -186,13 +186,13 @@ class FileLifecycleTests(StatementTestCase):
 
 
 class UploadLimitTests(StatementTestCase):
-    @override_settings(GEMINI_MONTHLY_LIMIT_PER_USER=1)
+    @override_settings(AI_MONTHLY_LIMIT_PER_USER=1)
     def test_deleting_statements_does_not_reset_the_monthly_limit(self):
         self.assertEqual(self.upload().status_code, 202)
         self.client.delete('/api/statements/delete-all/')
         self.assertEqual(self.upload().status_code, 429)
 
-    @override_settings(GEMINI_MONTHLY_LIMIT_PER_USER=1)
+    @override_settings(AI_MONTHLY_LIMIT_PER_USER=1)
     def test_upload_that_could_not_be_queued_is_not_counted(self):
         with patch('statements.views.statements.process_statement_task.delay', side_effect=OSError):
             response = self.client.post('/api/statements/upload/', {'file': self.pdf()})
@@ -200,7 +200,7 @@ class UploadLimitTests(StatementTestCase):
         self.assertEqual(self.client.get('/api/usage/').data['used'], 0)
         self.assertEqual(self.retry(response.data['statement_id']).status_code, 202)
 
-    @override_settings(GEMINI_MONTHLY_LIMIT_PER_USER=1)
+    @override_settings(AI_MONTHLY_LIMIT_PER_USER=1)
     def test_failed_statements_are_given_back_once(self):
         statement_id = self.upload().data['statement_id']
         self.assertEqual(self.client.get('/api/usage/').data['remaining'], 0)
@@ -214,7 +214,7 @@ class UploadLimitTests(StatementTestCase):
         self.assertEqual(self.client.get('/api/usage/').data['used'], 1)
         self.assertEqual(self.upload(PDF + b'2').status_code, 429)
 
-    @override_settings(GEMINI_MONTHLY_LIMIT_PER_USER=1)
+    @override_settings(AI_MONTHLY_LIMIT_PER_USER=1)
     def test_retry_respects_the_monthly_limit(self):
         failed = self.upload().data['statement_id']
         self.fail_processing(failed)
@@ -230,7 +230,7 @@ class UploadLimitTests(StatementTestCase):
         data = self.client.get('/api/usage/').data
         self.assertEqual((data['limit'], data['used'], data['remaining']), (None, 1, None))
         self.assertGreater(data['resets_at'], timezone.now())
-        with override_settings(GEMINI_MONTHLY_LIMIT_PER_USER=3):
+        with override_settings(AI_MONTHLY_LIMIT_PER_USER=3):
             data = self.client.get('/api/usage/').data
         self.assertEqual((data['limit'], data['used'], data['remaining']), (3, 1, 2))
 
@@ -250,7 +250,7 @@ class GeminiTestCase(StatementTestCase):
         with patch('statements.services._get_gemini_client') as get_client:
             self.generate = get_client.return_value.models.generate_content
             self.generate.return_value = SimpleNamespace(text=text, usage_metadata=None)
-            process_pdf_statement_with_gemini(statement)
+            process_pdf_statement(statement)
         statement.refresh_from_db()
         return statement
 
@@ -275,12 +275,19 @@ class GeminiOutputTests(GeminiTestCase):
         statement = self.process({'ai_evaluation': 'ok', 'transactions': [ROW, 'x', None, []]})
         self.assertEqual((statement.transactions.count(), statement.skipped_transactions), (1, 3))
 
+    def test_misread_dates_at_the_end_of_the_calendar(self):
+        for day in ('0001-01-01', '9999-12-31'):
+            with self.subTest(day):
+                rows = [{**ROW, 'date': day, 'amount': amount} for amount in (-5, 5)]
+                self.assertEqual(self.process({'ai_evaluation': '', 'transactions': rows}).transactions.count(), 2)
+
     def test_harmless_defects_are_repaired(self):
         for name, change, field, expected in (
             ('null payee', {'payee_payer': None}, 'payee_payer', ''),
             ('null description', {'description': None}, 'description', ''),
             ('long payee', {'payee_payer': 'x' * 300}, 'payee_payer', 'x' * 255),
             ('nul byte', {'description': 'a\0b'}, 'description', 'ab'),
+            ('half an emoji', {'payee_payer': 'a\ud83d'}, 'payee_payer', 'a'),
             ('list category', {'category': ['a']}, 'category', 'Miscellaneous & Other'),
         ):
             with self.subTest(name):
@@ -369,7 +376,7 @@ class StatementDetailTests(GeminiTestCase):
 class TaskTests(GeminiTestCase):
     def run_task(self, error):
         statement = self.statement()
-        with patch('statements.tasks.process_pdf_statement_with_gemini', side_effect=error) as call:
+        with patch('statements.tasks.process_pdf_statement', side_effect=error) as call:
             process_statement_task.apply(args=[statement.pk], throw=False)
         statement.refresh_from_db()
         return statement, call.call_count
@@ -392,9 +399,37 @@ class TaskTests(GeminiTestCase):
             BankStatement.objects.filter(pk=instance.pk).delete()
             raise DatabaseError('row is gone')
 
-        with patch('statements.tasks.process_pdf_statement_with_gemini', side_effect=delete) as call:
+        with patch('statements.tasks.process_pdf_statement', side_effect=delete) as call:
             process_statement_task.apply(args=[statement.pk], throw=True)
         self.assertEqual(call.call_count, 1)
+
+    def test_usage_is_recorded_for_a_statement_deleted_during_processing(self):
+        statement = self.statement()
+
+        def answer(**kwargs):
+            BankStatement.objects.filter(pk=statement.pk).delete()
+            return SimpleNamespace(text='{}', usage_metadata=None)
+
+        with patch('statements.services._get_gemini_client') as get_client:
+            get_client.return_value.models.generate_content.side_effect = answer
+            process_statement_task.apply(args=[statement.pk], throw=True)
+        record = GeminiUsageRecord.objects.get()
+        connection.check_constraints()  # Otherwise only checked at the end of the transaction.
+        self.assertEqual((record.user, record.statement), (self.user, None))
+
+    def test_a_late_failure_does_not_undo_a_completed_statement(self):
+        """A lost job is delivered again, so two workers can have the same statement."""
+        statement = self.statement()
+
+        def other_worker_is_faster(instance):
+            BankStatement.objects.filter(pk=instance.pk).update(processing_status='completed', is_processed=True)
+            raise StatementProcessingError('x')
+
+        with patch('statements.tasks.process_pdf_statement', side_effect=other_worker_is_faster):
+            process_statement_task.apply(args=[statement.pk], throw=True)
+        statement.refresh_from_db()
+        self.assertEqual((statement.processing_status, statement.is_processed), ('completed', True))
+        self.assertFalse(AuditEvent.objects.filter(event_type='statement.processing.failed').exists())
 
     def test_statements_stuck_in_processing_are_failed(self):
         stuck, running = self.statement(), self.statement()
@@ -500,7 +535,7 @@ class DuplicateTests(StatementTestCase):
         self.assertEqual(self.client.get('/api/usage/').data['used'], 1)
         self.assertEqual(len(self.files()), 1)
 
-    @override_settings(GEMINI_MONTHLY_LIMIT_PER_USER=1)
+    @override_settings(AI_MONTHLY_LIMIT_PER_USER=1)
     def test_duplicate_is_reported_even_when_the_limit_is_reached(self):
         self.upload()
         self.assertEqual(self.upload().status_code, 409)

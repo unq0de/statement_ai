@@ -17,16 +17,16 @@ This page describes how Statement AI protects financial data, and where the limi
 | Uploaded PDFs | `media/` volume (`media_data` in Compose) | Stored unencrypted by the application under `statements/YYYY/MM/` with random names. The original filename is not kept. |
 | TOTP secrets | PostgreSQL | Encrypted with Fernet using `TWO_FACTOR_ENCRYPTION_KEY`. |
 | Recovery codes and login challenges | PostgreSQL | Only hashes are stored: HMAC-SHA256 for recovery codes, SHA-256 for challenges. |
-| API usage, Gemini usage, audit events | PostgreSQL | No request bodies, query strings, IP addresses or PDF content. |
+| API usage, AI usage, audit events | PostgreSQL | No request bodies, query strings, IP addresses or PDF content. |
 | Rate-limit and failed-login counters | Redis cache | Keyed by HMAC digests, not by raw IP addresses, usernames or emails. |
 
 Encryption of the database and of the media volume at rest is up to your infrastructure.
 
 ## Account numbers
 
-Gemini reports the IBAN of a statement and, if printed, of the other side of each transaction. The API checks them, keeps an HMAC-SHA256 with `ACCOUNT_NUMBER_KEY` and, for own accounts, the last four characters, and drops the rest. A plain hash would not be enough, because valid IBANs can be tried one by one. The hash also contains the user ID, so equal numbers of different users cannot be linked.
+The AI reports the IBAN of a statement and, if printed, of the other side of each transaction. The API checks them, keeps an HMAC-SHA256 with `ACCOUNT_NUMBER_KEY` and, for own accounts, the last four characters, and drops the rest. A plain hash would not be enough, because valid IBANs can be tried one by one. The hash also contains the user ID, so equal numbers of different users cannot be linked.
 
-IBANs in texts from Gemini, such as `payee_payer` and `description`, and in names entered by the user are shortened to their last four characters before they are stored. This includes numbers that look like an IBAN but have a wrong checksum, because Gemini may misread a digit. Other references of the same form may therefore be shortened too. Transactions stored before this rule existed are not changed, and the uploaded PDFs still contain the full numbers.
+IBANs in texts from the AI, such as `payee_payer` and `description`, and in names entered by the user are shortened to their last four characters before they are stored. This includes numbers that look like an IBAN but have a wrong checksum, because the AI may misread a digit. Other references of the same form may therefore be shortened too. Transactions stored before this rule existed are not changed, and the uploaded PDFs still contain the full numbers.
 
 ## Data isolation
 
@@ -36,11 +36,13 @@ Every `BankStatement` belongs to one Django user, and every `Transaction` belong
 
 Every endpoint requires a valid JWT unless it is explicitly public (registration, confirmation, resend, login, 2FA login, refresh, password reset). A missing or invalid token returns `401 Unauthorized`.
 
-Tokens can be revoked. A password change or reset invalidates all existing tokens, and enabling or disabling 2FA and logging out everywhere do too, through an `auth_version` claim that is checked on every request. Each refresh token is replaced when it is used and keeps working for another 60 seconds, so that a lost answer does not log the user out. This grace period ends at once when the session does. The refresh endpoint applies the same checks and also refuses inactive or deleted users.
+Tokens can be revoked. A password change or reset invalidates all existing tokens and logins that still wait for a second factor. Enabling or disabling 2FA and logging out everywhere also invalidate all tokens, through an `auth_version` claim that is checked on every request. Each refresh token is replaced when it is used and keeps working for another 60 seconds, so that a lost answer does not log the user out. This grace period ends at once when the session does. The refresh endpoint applies the same checks and also refuses inactive or deleted users.
 
 New accounts are inactive until the email address is confirmed. Accounts that an administrator disabled cannot use the confirmation flow to come back. One email address can belong to only one active account. Confirmation and password-reset links use different token types, are single-use, and expire after `PASSWORD_RESET_TIMEOUT` seconds (one hour by default). Their `uid` and `token` travel in the URL fragment, so browsers do not send them in HTTP requests or referrer headers.
 
 Emails are sent by the worker. Response times therefore do not reveal whether an address is registered, and no usable token passes through Redis. Registration does reveal whether a *username* is taken.
+
+Users can log in with their username or their email address. An unknown address goes through the same single password check as a wrong password and gets the same answer. New usernames cannot contain `@`, so nobody can register the email address of another person as a username. Older usernames with `@` still work, unless they equal the email address of another active account: then the owner of the address is meant, and the other user logs in with their own email address. The admin login accepts only the username.
 
 Password confirmation is required to delete an account and to start, disable or re-key two-factor authentication. With 2FA enabled, deleting the account also needs a code.
 
@@ -70,7 +72,7 @@ Requests for a password reset or a new confirmation email get the same answer wh
 
 ## Rate limiting
 
-Every request under `/api/` is rate-limited before authentication and permission checks. Global and per-endpoint quotas use atomic fixed-window counters in the Django cache. Requests carrying a valid, unexpired access token are counted per user; all others per IP address. Failed logins are counted per IP address and username, and repeated failures trigger a cooldown. A second counter covers all addresses together, which stops distributed guessing. The price is that someone who knows a username can lock its owner out for up to an hour. All limits are listed under [Configuration](../configuration/index.md#rate-limits).
+Every request under `/api/` is rate-limited before authentication and permission checks. Global and per-endpoint quotas use atomic fixed-window counters in the Django cache. Requests carrying a valid, unexpired access token are counted per user; all others per IP address. Failed logins are counted per IP address and username, and repeated failures trigger a cooldown. Attempts with the email address count for the username of the account, so using both gives no extra guesses. This has a side effect: someone who triggers the cooldown with an email address and then tries a username can see whether both belong to the same account. A second counter covers all addresses together, which stops distributed guessing. The price is that someone who knows a username can lock its owner out for up to an hour. All limits are listed under [Configuration](../configuration/index.md#rate-limits).
 
 Operational notes:
 
@@ -84,21 +86,46 @@ Oversized requests are rejected before they are read. Uploads are checked for co
 
 Whenever a statement is deleted, by the user, with the account, in the admin or by the cleanup, a signal removes the file after the database commit. The daily cleanup removes files that were left behind.
 
-## Input validation and Gemini output
+## Input validation and AI output
 
-Request bodies are validated by DRF serializers. Every row of the Gemini reply is validated before it is stored: date, amount, type and category must be valid, and texts are cut to a maximum length. Unusable rows are counted in `skipped_transactions`.
+Request bodies are validated by DRF serializers. Every row of the reply is validated before it is stored: date, amount, type and category must be valid, and texts are cut to a maximum length. Unusable rows are counted in `skipped_transactions`.
 
-A PDF can contain hidden text that tries to give the AI instructions. The request tells Gemini to treat the PDF as data only, but no prompt can guarantee that. Clients must treat `ai_evaluation`, `payee_payer` and `description` as untrusted text.
+A PDF can contain hidden text that tries to give the AI instructions. The request tells the AI to treat the document and the examples of earlier categories as data only, but no prompt can guarantee that. Clients must treat `ai_evaluation`, `payee_payer` and `description` as untrusted text.
 
 ## Third-party data transfer
 
-Every uploaded PDF is sent in full to the Google Gemini API. Whoever operates the service for real users is responsible for a legal basis, a data processing agreement with Google, and a Gemini plan whose data-use terms fit the data. Google's terms differ between paid and free usage; read the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms) instead of relying on a summary here. As a rule, do not use a free-tier key with real financial data.
+Every uploaded PDF is sent in full to the provider in `AI_PROVIDER`, and never to the other one, not even when a request fails. Whoever operates the service for real users is responsible for a legal basis, a data processing agreement with the provider, and a plan whose data-use terms fit the data. Choosing a European provider helps with this but does not replace it.
+
+Along with the PDF, the provider receives up to 100 payees with the category the user chose for them, from category rules and corrected transactions. They come only from the owner of the statement and may stem from other statements. Payees in `Transfers & P2P` are left out, so that names of private persons are not sent needlessly. A private person whom the user put in another category, such as a landlord, is included. IBANs are shortened, and amounts, dates and descriptions are not part of the examples.
+
+**Google Gemini.** Google's terms differ between paid and free usage; read the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms) instead of relying on a summary here. As a rule, do not use a free-tier key with real financial data.
+
+**Mistral.** A French company. Check these points, as of December 2026:
+
+- **Location:** only `https://api.eu.mistral.ai`, the default here, promises to process requests in EU and EFTA countries. `https://api.mistral.ai` does not commit to a location. Account and billing data may still be handled elsewhere. See [Regional inference](https://docs.mistral.ai/inference/regional-inference).
+- **Training:** API requests may be used to improve Mistral's services until you [opt out](https://help.mistral.ai/en/articles/455207) in the Admin Panel under **Privacy**.
+- **Storage:** by default Mistral may keep requests for a while, for example to detect abuse. [Zero data retention](https://docs.mistral.ai/admin/monitor-comply/zero-data-retention) must be requested and approved. This API only uses endpoints that support it, but it does not cover preview models.
+- **Contract:** the [Data Processing Addendum](https://legal.mistral.ai/terms/data-processing-addendum).
+
+The database is a separate question. With Supabase, the region of the project decides where statements and transactions are stored.
 
 ## Audit log and usage records
 
-`AuditEvent` rows record, among other things: registration and confirmation; login success, failure, weak-password rejection and 2FA challenges; 2FA setup, enable, disable and failures; password-reset requests and completion; uploads accepted or refused by the monthly limit; processing started, completed, failed or not queued; statement deletion and bulk deletion; file downloads; data exports; account deletion; and rate-limit hits.
+Every `AuditEvent` has a time, the user, a type, the outcome and the ID of what was changed. These types exist:
 
-In Django admin, audit events cannot be added, changed or deleted by hand. Repeated rate-limit hits are recorded once per time window. API usage and Gemini usage records can be browsed and filtered but not added or edited. Usage tracking can be turned off with `API_USAGE_TRACKING_ENABLED=0`; audit events are always recorded.
+| Types | What is recorded |
+| --- | --- |
+| `auth.registration.*`, `auth.registration_confirmation.*` | Registration, requested links, confirmation and failed confirmation |
+| `auth.login.*`, `auth.logout`, `auth.session.ended` | Success, failure, rejected weak password, requested and failed second factor, logout, ended session |
+| `auth.password_reset.*` | Requested, completed, failed |
+| `auth.two_factor.*` | Setup, enabling, disabling, new recovery codes, and failed attempts of each |
+| `statement.*` | Upload accepted or refused by the monthly limit, processing and its result, another try, assigned account, download, deletion |
+| `transaction.updated`, `category_rule.deleted` | Corrections, with the names of the changed fields but not their values |
+| `account_record.*`, `own_name.*` | Bank accounts and own names added, changed or deleted |
+| `data.exported`, `account.deleted`, `account.delete.rejected` | Export and account deletion |
+| `api.rate_limit.exceeded` | The first refused request of each time window |
+
+In Django admin, audit events cannot be added, changed or deleted by hand. API usage and AI usage records can be browsed and filtered but not added or edited. Usage tracking can be turned off with `API_USAGE_TRACKING_ENABLED=0`; audit events are always recorded.
 
 ## Retention and erasure
 
@@ -107,7 +134,7 @@ The cleanup command `delete_expired_data` is started daily by the `beat` contain
 | What | When |
 | --- | --- |
 | Bank statements, with their PDFs and transactions | older than `DATA_RETENTION_DAYS`, measured from `uploaded_at` |
-| API usage records and Gemini usage records | older than `API_USAGE_RETENTION_DAYS` |
+| API usage records and AI usage records | older than `API_USAGE_RETENTION_DAYS` |
 | Audit events | older than `AUDIT_LOG_RETENTION_DAYS` |
 | IDs of deleted statements | older than 365 days |
 | 2FA login challenges, sessions and refresh-token records | expired |
@@ -152,7 +179,7 @@ select tablename from pg_tables where schemaname = 'public' and not rowsecurity;
 ## Before you go live
 
 - Work through the [deployment checklist](../deployment/index.md#checklist).
-- Rotate `GEMINI_API_KEY` and `SECRET_KEY` if they may have been exposed.
+- [Replace](../deployment/index.md#replace-a-key) `GEMINI_API_KEY`, `MISTRAL_API_KEY` and `SECRET_KEY` if they may have been exposed.
 - Have an independent penetration test done before real customers use the service.
 
 ## Related pages

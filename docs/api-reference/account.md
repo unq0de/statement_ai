@@ -52,7 +52,7 @@ curl http://localhost:8001/api/auth/export/ \
 }
 ```
 
-The export covers the profile, statements, bank accounts, own names, category rules, sessions, audit events and usage records. It does not include password hashes or two-factor secrets. Limited to 5 exports per hour.
+The export covers the profile, statements, bank accounts, own names, category rules, sessions, audit events and usage records. `gemini_usage` contains the requests to every AI provider; `provider` names it. It does not include password hashes or two-factor secrets. Limited to 5 exports per hour.
 
 ## Delete the account
 
@@ -80,7 +80,7 @@ curl -X DELETE http://localhost:8001/api/auth/account/ \
 { "message": "Your account and all associated data were permanently deleted." }
 ```
 
-`400` with `{"error": "Incorrect password."}` if the password is wrong, or `{"error": "A valid two-factor or recovery code is required."}`. Limited to 5 attempts per hour.
+`400` with the code `wrong_password`, or `two_factor_code_required` if the two-factor code is missing or wrong. Limited to 5 attempts per hour.
 
 This deletes the user, all statements, all transactions and the stored PDF files, and it cannot be undone. Audit events and usage records are kept without a reference to the user until their own retention period ends.
 

@@ -40,11 +40,31 @@ if SECRET_KEY in PUBLIC_PLACEHOLDERS:
     )
 if not DEBUG and len(SECRET_KEY) < 32:
     raise RuntimeError('SECRET_KEY must have at least 32 characters in production.')
+# Which AI reads the statements. Files are only ever sent to this one.
+AI_PROVIDER = (os.environ.get('AI_PROVIDER') or 'gemini').strip().lower()
+if AI_PROVIDER not in {'gemini', 'mistral'}:
+    raise RuntimeError('AI_PROVIDER must be "gemini" or "mistral".')
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY')
 GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite')
-GEMINI_TIMEOUT_SECONDS = int(os.environ.get('GEMINI_TIMEOUT_SECONDS') or 180)
+MISTRAL_API_KEY = os.environ.get('MISTRAL_API_KEY')
+MISTRAL_MODEL = os.environ.get('MISTRAL_MODEL') or 'mistral-small-latest'
+MISTRAL_OCR_MODEL = os.environ.get('MISTRAL_OCR_MODEL') or 'mistral-ocr-latest'
+# Only the EU endpoint promises to process the data in the EU. The general one,
+# api.mistral.ai, does not commit to a location.
+MISTRAL_BASE_URL = (os.environ.get('MISTRAL_BASE_URL') or 'https://api.eu.mistral.ai').rstrip('/')
+if not MISTRAL_BASE_URL.startswith('https://'):
+    raise RuntimeError('MISTRAL_BASE_URL must start with https://.')
+# The GEMINI_ names are from before there were several providers. Mistral needs
+# two requests and writes long statements more slowly.
+AI_TIMEOUT_SECONDS = int(
+    os.environ.get('AI_TIMEOUT_SECONDS')
+    or os.environ.get('GEMINI_TIMEOUT_SECONDS')
+    or (600 if AI_PROVIDER == 'mistral' else 180)
+)
 # Statements still 'processing' after this time lost their worker.
 STUCK_STATEMENT_MINUTES = 60
+if not 1 <= AI_TIMEOUT_SECONDS <= 3000:  # The task itself may take two minutes longer.
+    raise RuntimeError('AI_TIMEOUT_SECONDS must be between 1 and 3000.')
 REDIS_URL = os.environ.get('REDIS_URL')
 CELERY_BROKER_URL = os.environ.get(
     'CELERY_BROKER_URL', 'redis://redis:6379/0'
@@ -83,8 +103,10 @@ UNCONFIRMED_ACCOUNT_RETENTION_DAYS = int(
 API_USAGE_TRACKING_ENABLED = env_bool('API_USAGE_TRACKING_ENABLED', True)
 API_USAGE_RETENTION_DAYS = int(os.environ.get('API_USAGE_RETENTION_DAYS', '90'))
 AUDIT_LOG_RETENTION_DAYS = int(os.environ.get('AUDIT_LOG_RETENTION_DAYS', '365'))
-GEMINI_MONTHLY_LIMIT_PER_USER = int(
-    os.environ.get('GEMINI_MONTHLY_LIMIT_PER_USER', '0')
+AI_MONTHLY_LIMIT_PER_USER = int(
+    os.environ.get('AI_MONTHLY_LIMIT_PER_USER')
+    or os.environ.get('GEMINI_MONTHLY_LIMIT_PER_USER')
+    or 0
 )
 # The admin has full access to every account. Outside of development it is only
 # reachable when it is switched on deliberately.
@@ -119,12 +141,17 @@ TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS = int(
 TWO_FACTOR_RECOVERY_CODE_COUNT = int(
     os.environ.get('TWO_FACTOR_RECOVERY_CODE_COUNT', '10')
 )
+# 0 does not mean "forever": the next cleanup would delete everything.
+if DATA_RETENTION_DAYS < 1:
+    raise RuntimeError('DATA_RETENTION_DAYS must be at least 1.')
+if UNCONFIRMED_ACCOUNT_RETENTION_DAYS < 1:
+    raise RuntimeError('UNCONFIRMED_ACCOUNT_RETENTION_DAYS must be at least 1.')
 if API_USAGE_RETENTION_DAYS < 1:
     raise RuntimeError('API_USAGE_RETENTION_DAYS must be at least 1.')
 if AUDIT_LOG_RETENTION_DAYS < 1:
     raise RuntimeError('AUDIT_LOG_RETENTION_DAYS must be at least 1.')
-if GEMINI_MONTHLY_LIMIT_PER_USER < 0:
-    raise RuntimeError('GEMINI_MONTHLY_LIMIT_PER_USER cannot be negative.')
+if AI_MONTHLY_LIMIT_PER_USER < 0:
+    raise RuntimeError('AI_MONTHLY_LIMIT_PER_USER cannot be negative.')
 if TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS < 30:
     raise RuntimeError('TWO_FACTOR_CHALLENGE_TIMEOUT_SECONDS must be at least 30.')
 if TWO_FACTOR_MAX_CHALLENGE_ATTEMPTS < 1:
@@ -136,13 +163,15 @@ if DEBUG:
     ALLOWED_HOSTS = ['*']
     CORS_ALLOW_ALL_ORIGINS = True
 else:
-    if (GEMINI_API_KEY or '') in PUBLIC_PLACEHOLDERS:
-        raise RuntimeError('GEMINI_API_KEY must be set in production.')
+    if ((MISTRAL_API_KEY if AI_PROVIDER == 'mistral' else GEMINI_API_KEY) or '') in PUBLIC_PLACEHOLDERS:
+        raise RuntimeError(f'{AI_PROVIDER.upper()}_API_KEY must be set in production.')
     ALLOWED_HOSTS = env_list('ALLOWED_HOSTS')
     if not ALLOWED_HOSTS or '*' in ALLOWED_HOSTS:
         raise RuntimeError('ALLOWED_HOSTS must list the public host names in production.')
     CORS_ALLOW_ALL_ORIGINS = False
     CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS')
+# Browsers hide this header from websites on another domain unless it is named here.
+CORS_EXPOSE_HEADERS = ['Retry-After']
 
 # --------------------------------------------------------------------------
 # HTTPS

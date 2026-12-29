@@ -3,6 +3,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import pyotp
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.test import override_settings
@@ -571,6 +572,15 @@ class AuthApiTests(ApiTestCase):
             format='json',
         )
         self.assertEqual(response.status_code, 400)
+
+    def test_websites_on_another_domain_can_read_how_long_to_wait(self):
+        for _ in range(settings.API_RATE_LIMITS['login']['limit'] + 1):
+            response = self.client.post(
+                '/api/auth/login/', {}, format='json', HTTP_ORIGIN='https://app.example.com'
+            )
+        self.assertEqual(response.status_code, 429)
+        self.assertIn('Retry-After', response)
+        self.assertEqual(response['Access-Control-Expose-Headers'], 'Retry-After')
 
     def test_password_reset_requests_are_rate_limited(self):
         for _ in range(3):

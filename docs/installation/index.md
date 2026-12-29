@@ -9,7 +9,7 @@ This page covers the choices beyond the default setup: the database, a productio
 ## Requirements
 
 - Docker with Docker Compose 2.20 or newer
-- a [Gemini API key](https://aistudio.google.com/apikey)
+- a [Gemini API key](https://aistudio.google.com/apikey) or a Mistral API key
 - an SMTP server, only with `DEBUG=0`
 
 ## Two ways to start
@@ -60,13 +60,28 @@ Then protect the data:
 
 Registration and password reset send email through the `worker`. With `DEBUG=1`, messages are written to its log. With `DEBUG=0`, you need the SMTP settings from [Configuration](../configuration/index.md#email).
 
-The links in the emails lead to two pages of **your own** application, `REGISTRATION_CONFIRMATION_URL` and `PASSWORD_RESET_URL`. Those pages read `uid` and `token` from the URL fragment and send them to the API.
+The links in the emails lead to two pages of **your own** application, `REGISTRATION_CONFIRMATION_URL` and `PASSWORD_RESET_URL`. Those pages read `uid` and `token` from the URL fragment and send them to the API; [Building a client](../client-guide/index.md#step-2-register-and-confirm-the-email-address) has an example.
 
 The texts are in `templates/emails/`. `EMAIL_USE_HTML_TEMPLATES=1` adds an HTML version.
 
 ## Updating
 
-Back up the database, get the new code and run the start command again. Migrations are applied automatically.
+1. Read the notes below that are newer than your version.
+2. Make a [backup](../deployment/index.md#backup-and-restore). You need it if you want to go back, because an older version may not work with the updated database.
+3. Get the new code and start it. For local development, add the two `-f` options as usual.
+
+   ```bash
+   git pull
+   docker compose up -d --build
+   ```
+
+4. Check that all services are running with `docker compose ps`. The new database tables are created by `migrate`; if it fails, see `docker compose logs migrate`.
+
+### Updating to the version with login by email
+
+- **Retention:** `DATA_RETENTION_DAYS` and `UNCONFIRMED_ACCOUNT_RETENTION_DAYS` must be at least `1`. The application does not start with `0`, which used to delete everything at the next cleanup.
+- **Usernames:** new ones cannot contain `@`. Existing ones [keep working](../security/index.md#authentication-and-authorization), with one exception.
+- **Clients:** the answer to a login contains `username`. Nothing has to be changed for it.
 
 ### Updating to the version with bank accounts
 
@@ -112,6 +127,29 @@ Older versions used a `cron` container and ran as root. Do this once:
 | Export | Also contains `audit_events`, `api_usage` and `gemini_usage`. |
 | Removed | `/api/analytics/` (use `/api/statements/analytics/`) and `/media/`. `/health/` returns only `status`. |
 | Oversized requests | Answered with `413`. |
+
+## Switching to Mistral
+
+1. Create an account at [Mistral](https://console.mistral.ai/), enable pay-as-you-go and create an API key.
+2. In the Admin Panel, open **Privacy** and turn off the toggle under **Anonymous improvement data**. Otherwise Mistral may use your requests to improve its services. Read [Third-party data transfer](../security/index.md#third-party-data-transfer) for the other settings.
+3. Set these values in `.env`:
+
+   ```bash
+   AI_PROVIDER=mistral
+   MISTRAL_API_KEY=<your key>
+   ```
+
+4. Check that the EU endpoint offers both models, `mistral-ocr-latest` and `mistral-small-latest`. Mistral does not offer every model in every region.
+
+   ```bash
+   curl -s https://api.eu.mistral.ai/v1/models -H "Authorization: Bearer <your key>"
+   ```
+
+5. Start with your usual command and add `--build`.
+
+Statements that were already read stay as they are. Statements that are waiting are read by the new provider.
+
+`GEMINI_TIMEOUT_SECONDS` and `GEMINI_MONTHLY_LIMIT_PER_USER` are now called `AI_TIMEOUT_SECONDS` and `AI_MONTHLY_LIMIT_PER_USER`, because they apply to both providers. The former names still work as long as the new ones are not set. If you rename them in `.env`, rebuild the image: an older image does not know the new names and would run without a monthly limit.
 
 ## Running without Docker
 
